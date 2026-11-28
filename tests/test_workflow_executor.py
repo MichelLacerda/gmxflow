@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from gmxflow.command import Command, CommandSpec
+from gmxflow.command_executor import CommandExecutor
 from gmxflow.executor import (
     WorkflowExecutionError,
     WorkflowStepStatus,
@@ -92,6 +94,44 @@ def test_run_workflow_graph_executes_in_dependency_order_and_logs_commands(
     analysis_log = report.results[1].log_path.read_text(encoding="utf-8")
     assert "analysis complete" in analysis_log
     assert "argv:" in analysis_log
+
+
+def test_isolated_command_and_workflow_share_command_executor(tmp_path: Path) -> None:
+    class RecordingExecutor(CommandExecutor):
+        calls = 0
+
+        def run(self, specification, *, default_cwd=None):
+            self.calls += 1
+            return super().run(specification, default_cwd=default_cwd)
+
+    class PythonCommand(Command):
+        def build(self) -> CommandSpec:
+            return CommandSpec((sys.executable, "-c", "print('isolated')"))
+
+        def info(self) -> str:
+            return "Python command"
+
+    executor = RecordingExecutor()
+    isolated_result = PythonCommand().run(executor=executor)
+    graph = WorkflowGraph.from_workflow(
+        _Step(
+            "process",
+            "Process",
+            lambda context: context.run_command(
+                [sys.executable, "-c", "print('workflow')"]
+            ),
+        )
+    )
+    workflow_report = run_workflow_graph(
+        graph,
+        project_root=tmp_path,
+        artifact_paths={},
+        command_executor=executor,
+    )
+
+    assert isolated_result.stdout == "isolated\n"
+    assert workflow_report.results[0].commands[0].stdout == "workflow\n"
+    assert executor.calls == 2
 
 
 def test_run_workflow_graph_resumes_when_state_inputs_and_outputs_match(
@@ -348,7 +388,10 @@ def test_run_workflow_graph_rejects_artifact_path_collisions(tmp_path: Path) -> 
         run_workflow_graph(
             graph,
             project_root=tmp_path,
-            artifact_paths={"first": Path("work/out.txt"), "second": Path("work/out.txt")},
+            artifact_paths={
+                "first": Path("work/out.txt"),
+                "second": Path("work/out.txt"),
+            },
             dry_run=True,
         )
 
@@ -356,7 +399,9 @@ def test_run_workflow_graph_rejects_artifact_path_collisions(tmp_path: Path) -> 
 def test_run_workflow_graph_rejects_non_json_state(tmp_path: Path) -> None:
     output = Artifact("output", "txt")
     graph = WorkflowGraph.from_workflow(
-        _Step("step", "Step", lambda _: None, outputs=(output,), state={"bad": object()})
+        _Step(
+            "step", "Step", lambda _: None, outputs=(output,), state={"bad": object()}
+        )
     )
 
     with pytest.raises(ValueError, match="serializáveis em JSON"):

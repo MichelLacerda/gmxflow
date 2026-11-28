@@ -10,7 +10,7 @@ from gmxflow.project import (
     create_project,
     render_template,
 )
-from gmxflow.pipeline import Artifact
+from gmxflow.pipeline import Artifact, RunContext
 
 
 def test_available_templates_contains_mdp_templates() -> None:
@@ -123,6 +123,71 @@ def test_custom_step_without_parallel_attribute_validates(tmp_path: Path) -> Non
     steps = project.pipeline.external_input(artifact).then(Consumer).validate()
 
     assert [step.id for step in steps] == ["consume"]
+
+
+def test_pipeline_run_executes_custom_step_with_artifact_paths(tmp_path: Path) -> None:
+    project = Project.open(create_project("custom-run", tmp_path) / "project.toml")
+    source = Artifact("external-source", "txt")
+    output = Artifact("custom-output", "txt")
+    source_path = tmp_path / "input.txt"
+    output_path = tmp_path / "result.txt"
+    source_path.write_text("input\n", encoding="utf-8")
+
+    class CopyStep:
+        def __init__(self) -> None:
+            self.id, self.name = "copy", "Copy"
+            self.inputs, self.outputs = (source,), (output,)
+            self.version, self.state = "1", {}
+
+        def run(self, context: RunContext) -> None:
+            context.output_path(output).write_text(
+                context.input_path(source).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+
+    report = (
+        project.pipeline.external_input(source)
+        .then(CopyStep)
+        .run(artifact_paths={source.key: source_path, output.key: output_path})
+    )
+
+    assert report.succeeded
+    assert output_path.read_text(encoding="utf-8") == "input\n"
+
+
+def test_pipeline_dry_run_does_not_create_workspace_templates(tmp_path: Path) -> None:
+    project = Project.open(create_project("dry-run", tmp_path) / "project.toml")
+
+    report = project.pipeline.prepare().run(dry_run=True)
+
+    assert report.dry_run
+    assert report.succeeded
+    assert not (project.root / "work" / "state.json").exists()
+    assert not (project.root / "work" / "logs" / "00_workspace.log").exists()
+
+
+def test_pipeline_run_requires_configured_force_field_before_workspace_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.open(
+        create_project("missing-force-field", tmp_path) / "project.toml"
+    )
+    for configured_input in (
+        project.config.input.receptor_pdb,
+        project.config.input.ligand_pdb,
+    ):
+        input_path = project.root / configured_input
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        input_path.write_text("ATOM\n", encoding="utf-8")
+    monkeypatch.setattr("gmxflow.pipeline.shutil.which", lambda _: "/usr/bin/gmx")
+    monkeypatch.setattr(
+        "gmxflow.pipeline.resolve_forcefield", lambda *args, **kwargs: None
+    )
+
+    with pytest.raises(FileNotFoundError, match="Force field"):
+        project.pipeline.prepare().run()
+
+    assert not (project.root / "work" / "logs" / "00_workspace.log").exists()
 
 
 def test_custom_step_summaries_use_class_identity_without_instantiation(

@@ -9,6 +9,8 @@ from math import isfinite
 from pathlib import Path
 from types import MappingProxyType
 
+from gmxflow.command_executor import CommandExecutor, CommandResult
+
 
 def _argv_token(value: str, *, label: str) -> str:
     if not isinstance(value, str):
@@ -72,6 +74,12 @@ class Command(ABC):
     @abstractmethod
     def info(self) -> str:
         """Describe the process without executing it."""
+
+    def run(self, *, executor: CommandExecutor | None = None) -> CommandResult:
+        """Execute this command through the shared process executor."""
+        specification = self.build()
+        process_executor = executor if executor is not None else CommandExecutor()
+        return process_executor.run(specification)
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -15,10 +14,14 @@ from types import MappingProxyType
 from time import perf_counter
 from typing import Callable
 
+from gmxflow.command_executor import (
+    CommandExecutionError,
+    CommandExecutor,
+    CommandResult,
+)
 from gmxflow.config import GmxFlowConfig
 from gmxflow.pipeline import (
     Artifact,
-    CommandResult,
     Step,
     WorkflowGraph,
 )
@@ -78,15 +81,6 @@ class WorkflowExecutionError(RuntimeError):
         super().__init__("Workflow falhou nas etapas: " + ", ".join(failed_ids))
 
 
-class CommandExecutionError(RuntimeError):
-    def __init__(self, result: CommandResult) -> None:
-        self.result = result
-        super().__init__(
-            f"Comando {format_command(list(result.argv))} terminou com "
-            f"código {result.returncode}"
-        )
-
-
 def run_workflow_graph(
     graph: WorkflowGraph,
     *,
@@ -95,6 +89,7 @@ def run_workflow_graph(
     state_path: Path | None = None,
     dry_run: bool = False,
     global_inputs: Sequence[Path] = (),
+    command_executor: CommandExecutor | None = None,
     on_step_start: Callable[[Step], None] | None = None,
     on_step_done: Callable[[WorkflowStepResult], None] | None = None,
 ) -> WorkflowExecutionReport:
@@ -122,6 +117,9 @@ def run_workflow_graph(
 
     states: dict[str, WorkflowStepStatus] = {}
     results: list[WorkflowStepResult] = []
+    process_executor = (
+        command_executor if command_executor is not None else CommandExecutor()
+    )
 
     def record_result(result: WorkflowStepResult) -> None:
         results.append(result)
@@ -298,6 +296,7 @@ def run_workflow_graph(
             project_root=root,
             step=step,
             artifact_paths=resolved_artifact_paths,
+            command_executor=process_executor,
         )
         previous_outputs = {
             path: (
@@ -388,10 +387,12 @@ class _WorkflowRunContext:
         project_root: Path,
         step: Step,
         artifact_paths: Mapping[str, Path],
+        command_executor: CommandExecutor,
     ) -> None:
         self.project_root = project_root
         self._step = step
         self._artifact_paths = artifact_paths
+        self._command_executor = command_executor
         self.commands: list[CommandResult] = []
 
     def input_path(self, artifact: Artifact) -> Path:
@@ -416,46 +417,22 @@ class _WorkflowRunContext:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
     ) -> CommandResult:
-        if isinstance(argv, (str, bytes)) or not argv:
-            raise ValueError("run_command exige uma sequência argv não vazia")
-        command = tuple(argv)
-        if any(not isinstance(argument, str) for argument in command):
-            raise TypeError("Todos os argumentos de run_command devem ser strings")
-        working_directory = cwd or self.project_root
-        if not working_directory.is_absolute():
-            working_directory = self.project_root / working_directory
-        command_env = {**os.environ, **(env or {})}
-        started = perf_counter()
+        from gmxflow.command import CommandSpec
+
         try:
-            completed = subprocess.run(
-                command,
-                cwd=working_directory,
-                env=command_env,
-                input=stdin,
-                text=True,
-                capture_output=True,
-                check=False,
+            result = self._command_executor.run(
+                CommandSpec(
+                    tuple(argv),
+                    cwd=cwd,
+                    env=env or {},
+                    stdin=stdin,
+                ),
+                default_cwd=self.project_root,
             )
-        except OSError as error:
-            result = CommandResult(
-                argv=command,
-                returncode=-1,
-                stdout="",
-                stderr=str(error),
-                elapsed_seconds=perf_counter() - started,
-            )
-            self.commands.append(result)
-            raise CommandExecutionError(result) from error
-        result = CommandResult(
-            argv=command,
-            returncode=completed.returncode,
-            stdout=completed.stdout,
-            stderr=completed.stderr,
-            elapsed_seconds=perf_counter() - started,
-        )
+        except CommandExecutionError as error:
+            self.commands.append(error.result)
+            raise
         self.commands.append(result)
-        if result.returncode:
-            raise CommandExecutionError(result)
         return result
 
 

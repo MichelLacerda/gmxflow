@@ -310,6 +310,16 @@ rejeitados; comando construído pode ser inspecionado sem execução.
 erros associados a Step, arquivos de entrada/saída, fingerprints e retomada
 continuam explícitos.
 
+`Command.run()` executa o `CommandSpec` imutável e retorna `CommandResult`;
+falhas de inicialização ou códigos de saída diferentes de zero carregam esse
+resultado em `CommandExecutionError`. `PipelineBuilder.run()` executa a
+composição validada, retorna `WorkflowExecutionReport` e aceita `dry_run`,
+`state_path` e caminhos para artefatos de Steps customizados. Os caminhos de
+Steps internos são inferidos; artefatos lógicos customizados precisam de um
+caminho explícito. A execução real valida os inputs configurados, GROMACS e o
+force field antes de criar o workspace. O dry-run não cria logs, estado ou
+templates.
+
 **Não escopo:** concorrência, substituição obrigatória do `subprocess` da
 biblioteca padrão ou integração obrigatória com `gmxapi`.
 

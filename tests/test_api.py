@@ -181,7 +181,7 @@ def test_project_workflow_composes_and_runs_custom_protocol_step(
             path.write_text("GROMACS OUTPUT\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
     report = project.run_workflow(
         workflow,
@@ -566,7 +566,9 @@ def test_full_project_workflow_executes_and_resumes(
         elif "thermodynamics" in command:
             output_content = {
                 Path(output).name: "THERMODYNAMICS\n"
-                for output in _command_steps(project, until="thermodynamics")[-1].output_paths
+                for output in _command_steps(project, until="thermodynamics")[
+                    -1
+                ].output_paths
             }
         elif "plot-analysis" in command:
             output_content = {
@@ -619,7 +621,7 @@ def test_full_project_workflow_executes_and_resumes(
             (Path(cwd) / filename).write_text(content, encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
     monkeypatch.setattr("gmxflow.api.GmxFlowProject.validate", lambda self: None)
     monkeypatch.setattr(
         "gmxflow.api.run_workspace_setup",
@@ -762,14 +764,18 @@ def test_interaction_energy_runs_through_graph_when_enabled(
 
     def fake_subprocess_run(command, *, cwd, **kwargs):
         calls.append(tuple(command))
-        for output in _command_steps(project, until="interaction-energy")[-1].output_paths:
+        for output in _command_steps(project, until="interaction-energy")[
+            -1
+        ].output_paths:
             (Path(cwd) / output.name).write_text("SIMULATED\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
     report = project.run_workflow(
-        _project_workflow(project, from_step="interaction-energy", until="interaction-energy")
+        _project_workflow(
+            project, from_step="interaction-energy", until="interaction-energy"
+        )
     )
 
     assert len(calls) == 1
@@ -777,7 +783,9 @@ def test_interaction_energy_runs_through_graph_when_enabled(
     assert report.results[0].status is WorkflowStepStatus.SUCCEEDED
     assert all(
         output.is_file()
-        for output in _command_steps(project, until="interaction-energy")[-1].output_paths
+        for output in _command_steps(project, until="interaction-energy")[
+            -1
+        ].output_paths
     )
 
 
@@ -812,15 +820,18 @@ def test_sasa_runs_through_graph_when_enabled(tmp_path: Path, monkeypatch) -> No
             (Path(cwd) / output.name).write_text("SIMULATED\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
-    report = project.run_workflow(_project_workflow(project, from_step="sasa", until="sasa"))
+    report = project.run_workflow(
+        _project_workflow(project, from_step="sasa", until="sasa")
+    )
 
     assert len(calls) == 1
     assert report.results[0].step_id == "sasa"
     assert report.results[0].status is WorkflowStepStatus.SUCCEEDED
     assert all(
-        output.is_file() for output in _command_steps(project, until="sasa")[-1].output_paths
+        output.is_file()
+        for output in _command_steps(project, until="sasa")[-1].output_paths
     )
 
 
@@ -853,9 +864,11 @@ def test_plots_runs_through_graph_when_started_directly(
             (Path(cwd) / output.name).write_text("PLOT\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
-    report = project.run_workflow(_project_workflow(project, from_step="plots", until="plots"))
+    report = project.run_workflow(
+        _project_workflow(project, from_step="plots", until="plots")
+    )
 
     assert len(calls) == 1
     assert report.results[0].step_id == "plots"
@@ -896,9 +909,11 @@ def test_report_runs_through_graph_when_started_directly(
                 path.write_text("REPORT\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
-    report = project.run_workflow(_project_workflow(project, from_step="report", until="report"))
+    report = project.run_workflow(
+        _project_workflow(project, from_step="report", until="report")
+    )
 
     assert len(calls) == 1
     assert report.results[0].step_id == "report"
@@ -949,7 +964,7 @@ def test_small_molecule_assembly_prefix_runs_through_graph(
             (Path(cwd) / output.name).write_text("SIMULATED\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
     report = project.run_workflow(_project_workflow(project, until="assemble-complex"))
 
@@ -1012,7 +1027,7 @@ def test_small_molecule_analysis_steps_can_start_through_graph(
             (Path(cwd) / output.name).write_text("SIMULATED\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("gmxflow.executor.subprocess.run", fake_subprocess_run)
+    monkeypatch.setattr("gmxflow.command_executor.subprocess.run", fake_subprocess_run)
 
     report = project.run_workflow(
         _project_workflow(project, from_step=step_name, until=step_name)

@@ -1,8 +1,10 @@
 from pathlib import Path
+import sys
 
 import pytest
 
 from gmxflow.command import Command, CommandSpec, GromacsCommand
+from gmxflow.command_executor import CommandExecutionError
 
 
 def test_gromacs_command_builds_deterministic_explicit_argv() -> None:
@@ -103,3 +105,33 @@ def test_command_spec_rejects_invalid_argv(argv: tuple[object, ...]) -> None:
 def test_command_is_abstract() -> None:
     with pytest.raises(TypeError):
         Command()  # type: ignore[abstract]
+
+
+def test_command_run_returns_captured_result() -> None:
+    class PythonCommand(Command):
+        def build(self) -> CommandSpec:
+            return CommandSpec((sys.executable, "-c", "print('command output')"))
+
+        def info(self) -> str:
+            return "Python command"
+
+    result = PythonCommand().run()
+
+    assert result.returncode == 0
+    assert result.stdout == "command output\n"
+    assert result.stderr == ""
+    assert result.elapsed_seconds >= 0
+
+
+def test_command_run_raises_with_captured_failure() -> None:
+    class PythonCommand(Command):
+        def build(self) -> CommandSpec:
+            return CommandSpec((sys.executable, "-c", "raise SystemExit(7)"))
+
+        def info(self) -> str:
+            return "Failing Python command"
+
+    with pytest.raises(CommandExecutionError) as error:
+        PythonCommand().run()
+
+    assert error.value.result.returncode == 7

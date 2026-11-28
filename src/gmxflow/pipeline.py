@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import os
+import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence as SequenceABC
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, TypeAlias, cast
+from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
 
+from gmxflow.command_executor import CommandResult
 from gmxflow.config import GmxFlowConfig
 from gmxflow.forcefields import resolve_forcefield
+
+if TYPE_CHECKING:
+    from gmxflow.command_executor import CommandExecutor
+    from gmxflow.executor import WorkflowExecutionReport
 
 
 REAL_EXECUTION_STEPS = frozenset(
@@ -82,17 +89,6 @@ class ComposableStep(Step):
 
     def __or__(self, other: WorkflowItem) -> Sequence:
         return Sequence(self, other)
-
-
-@dataclass(frozen=True)
-class CommandResult:
-    """Captured result of one command started through ``RunContext``."""
-
-    argv: tuple[str, ...]
-    returncode: int
-    stdout: str
-    stderr: str
-    elapsed_seconds: float
 
 
 class RunContext(Protocol):
@@ -1355,6 +1351,8 @@ class WorkflowDeclaration:
 
     def validate(self) -> tuple[Step, ...]:
         """Materialize Steps and validate their artifact dependencies; may resolve paths."""
+        if not self.declarations:
+            raise ValueError("Pipeline vazia: adicione ao menos um Step")
         steps: list[Step] = []
         for declaration in self.declarations:
             if declaration.factory is not None:
@@ -1368,12 +1366,114 @@ class WorkflowDeclaration:
             steps.append(step)
         WorkflowGraph.from_workflow(
             Sequence(*steps),
-            (
-                *_configured_external_inputs(self.config, self.project_root),
-                *self.external_inputs,
-            ),
+            self._project_inputs(steps),
         )
         return tuple(steps)
+
+    def _project_inputs(self, steps: SequenceABC[Step]) -> tuple[Artifact, ...]:
+        used = {artifact.key for step in steps for artifact in step.inputs}
+        configured = tuple(
+            artifact
+            for artifact in _configured_external_inputs(self.config, self.project_root)
+            if artifact.key in used
+        )
+        custom = tuple(item for item in self.external_inputs if item.key in used)
+        return (*configured, *custom)
+
+    def run(
+        self,
+        *,
+        artifact_paths: Mapping[str, Path] | None = None,
+        state_path: Path | None = None,
+        dry_run: bool = False,
+        command_executor: CommandExecutor | None = None,
+    ) -> WorkflowExecutionReport:
+        """Execute this declared workflow through the shared executor."""
+        from gmxflow.executor import run_workflow_graph, run_workspace_setup
+
+        steps = self.validate()
+        project_inputs = self._project_inputs(steps)
+        graph = WorkflowGraph.from_workflow(Sequence(*steps), project_inputs)
+        paths: dict[str, Path] = {}
+        custom_external_keys = {item.key for item in self.external_inputs}
+        for artifact in project_inputs:
+            if artifact.key not in custom_external_keys:
+                paths[artifact.key] = Path(artifact.key)
+        for step in steps:
+            if isinstance(step, GromacsCommandStep):
+                for artifact, path in zip(
+                    (*step.inputs, *step.outputs),
+                    (*step.input_paths, *step.output_paths),
+                    strict=True,
+                ):
+                    previous = paths.get(artifact.key)
+                    if previous is not None and previous != path:
+                        raise ValueError(
+                            f"Artefato {artifact.key!r} aponta para caminhos distintos"
+                        )
+                    paths[artifact.key] = path
+        for key, path in (artifact_paths or {}).items():
+            previous = paths.get(key)
+            if previous is not None and _resolve_project_path(
+                previous, self.project_root
+            ) != _resolve_project_path(path, self.project_root):
+                raise ValueError(
+                    f"O caminho do artefato interno {key!r} não pode ser substituído."
+                )
+            paths[key] = path
+
+        preflight = run_workflow_graph(
+            graph,
+            project_root=self.project_root,
+            artifact_paths=paths,
+            state_path=state_path,
+            dry_run=True,
+        )
+        if dry_run:
+            return preflight
+        for artifact_key in graph.project_inputs:
+            input_path = preflight.artifact_paths[artifact_key]
+            if not input_path.exists() or not os.access(input_path, os.R_OK):
+                raise FileNotFoundError(
+                    f"Arquivo de entrada não encontrado: {input_path}"
+                )
+        if any(isinstance(step, GromacsCommandStep) for step in steps):
+            self._validate_gromacs_requirements()
+            run_workspace_setup(self.config, self.project_root)
+        return run_workflow_graph(
+            graph,
+            project_root=self.project_root,
+            artifact_paths=preflight.artifact_paths,
+            state_path=state_path,
+            dry_run=dry_run,
+            command_executor=command_executor,
+        )
+
+    def _validate_gromacs_requirements(self) -> None:
+        gromacs_command = (
+            self.config.mdrun.engine
+            if self.config.mdrun.engine in {"gmx", "gmx_mpi"}
+            else "gmx"
+        )
+        if shutil.which(gromacs_command) is None:
+            raise FileNotFoundError(
+                f"Executável GROMACS '{gromacs_command}' não encontrado no PATH. "
+                "Ative o ambiente Conda/Micromamba que contém o GROMACS."
+            )
+        force_field = resolve_forcefield(
+            self.config.force_field.name,
+            project_root=self.project_root,
+        )
+        if force_field is None:
+            raise FileNotFoundError(
+                f"Force field '{self.config.force_field.name}' não encontrado. "
+                "Verifique a instalação do GROMACS ou use "
+                "'gmxflow forcefield locate'."
+            )
+        if self.config.input.remove_resnames:
+            from gmxflow.preparation.structure import require_mdanalysis
+
+            require_mdanalysis()
 
 
 def _configured_external_inputs(
@@ -1603,6 +1703,21 @@ class PipelineBuilder:
 
     def validate(self) -> tuple[Step, ...]:
         return self._workflow.validate()
+
+    def run(
+        self,
+        *,
+        artifact_paths: Mapping[str, Path] | None = None,
+        state_path: Path | None = None,
+        dry_run: bool = False,
+        command_executor: CommandExecutor | None = None,
+    ) -> WorkflowExecutionReport:
+        return self._workflow.run(
+            artifact_paths=artifact_paths,
+            state_path=state_path,
+            dry_run=dry_run,
+            command_executor=command_executor,
+        )
 
     def then(
         self, custom_step_class: type[object], *args: object, **kwargs: object
@@ -2080,6 +2195,13 @@ def _resolve_from_config(value: str, config_dir: Path) -> Path:
     if path.is_absolute():
         return path
     return config_dir / path
+
+
+def _resolve_project_path(path: Path, project_root: Path) -> Path:
+    resolved = path.expanduser()
+    if not resolved.is_absolute():
+        resolved = project_root / resolved
+    return resolved.resolve()
 
 
 def _gmx_command(config: GmxFlowConfig) -> str:
