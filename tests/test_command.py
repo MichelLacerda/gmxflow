@@ -39,6 +39,18 @@ def test_builder_is_immutable_and_rejects_duplicate_flags() -> None:
         with_option.option("-nt", 4)
 
 
+@pytest.mark.parametrize("value", [True, False])
+def test_option_rejects_boolean_values(value: bool) -> None:
+    with pytest.raises(TypeError, match="not bool"):
+        GromacsCommand("mdrun").option("-nt", value)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_option_rejects_non_finite_float_values(value: float) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        GromacsCommand("mdrun").option("-dt", value)
+
+
 def test_command_spec_copies_environment_and_is_immutable() -> None:
     env = {"OMP_NUM_THREADS": "2"}
     spec = CommandSpec(("gmx", "mdrun"), env=env)

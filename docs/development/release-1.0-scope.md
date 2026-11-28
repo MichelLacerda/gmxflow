@@ -150,21 +150,21 @@ posterior — e sem confundir paralelismo com ramificação condicional.
 
 `Command` é uma classe-base abstrata. `GromacsCommand` especializa o contrato
 para chamadas GROMACS; outros comandos podem ser implementados por extensões.
-Construir um comando não o executa. Um comando pode ser inspecionado e também
-executado isoladamente em Python, IPython, Jupyter ou depurador.
+Construir um comando não o executa. Nesta etapa, o objeto pode ser inspecionado
+e transformado em uma especificação imutável; execução isolada com `.run()` fica
+para a Etapa 4.
 
 ```python
 command = (
     GromacsCommand("grompp")
-    .input("topology", "work/topology/topol.top")
-    .input("coordinates", "work/system/solvated.gro")
-    .output("tpr", "work/em/em.tpr")
-    .option("maxwarn", 0)
-    .build()
+    .input("-p", "work/topology/topol.top")
+    .input("-c", "work/system/solvated.gro")
+    .output("-o", "work/em/em.tpr")
+    .option("-maxwarn", 0)
 )
 
-command.info()          # argv, cwd e entradas/saídas declaradas
-result = command.run()  # executa e retorna código, streams e duração
+command.info()                 # inspeciona sem executar
+specification = command.build()  # devolve argv, cwd, ambiente e artefatos
 ```
 
 O resultado de `build()` deve ser uma especificação imutável do processo
@@ -172,7 +172,9 @@ O resultado de `build()` deve ser uma especificação imutável do processo
 de trabalho, ambiente, stdin e artefatos declarados. Não montar comandos como
 string de shell nem usar `shell=True`. Opções GROMACS ainda não mapeadas podem
 ser informadas explicitamente; opções tipadas e extras conflitantes não podem
-se sobrescrever silenciosamente.
+se sobrescrever silenciosamente. Valores de opção aceitos são texto, inteiros,
+floats finitos ou `None` para uma flag sem valor; booleanos não são convertidos
+implicitamente em inteiros.
 
 `Command.run()` e `Workflow.run()` compartilham o mesmo executor de baixo nível.
 O comando isolado retorna resultado e erros úteis, mas não promete estado ou

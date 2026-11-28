@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from math import isfinite
 from pathlib import Path
 from types import MappingProxyType
 
@@ -43,9 +44,7 @@ class CommandSpec:
             key = _argv_token(key, label="environment key")
             value = _argv_token(value, label="environment value")
             if not key or "=" in key:
-                raise ValueError(
-                    "environment keys must be nonempty and contain no '='"
-                )
+                raise ValueError("environment keys must be nonempty and contain no '='")
             copied_env[key] = value
         if self.stdin is not None and not isinstance(self.stdin, str):
             raise TypeError("stdin must be a string or None")
@@ -133,6 +132,10 @@ class GromacsCommand(Command):
             raise ValueError("option flag must be an explicit flag beginning with '-'")
         if flag in self._flags:
             raise ValueError(f"option flag {flag!r} is already set")
+        if isinstance(value, bool):
+            raise TypeError("option value must be str, int, float, or None; not bool")
+        if isinstance(value, float) and not isfinite(value):
+            raise ValueError("option float values must be finite")
         values = (
             (flag,)
             if value is None
