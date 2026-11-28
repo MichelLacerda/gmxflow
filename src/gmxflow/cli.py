@@ -36,6 +36,7 @@ from gmxflow.pipeline import (
     GromacsCommandStep,
     REAL_EXECUTION_STEPS,
     Sequence as WorkflowSequence,
+    Step,
 )
 from gmxflow.preparation import prepare_complex as prepare_complex_files
 from gmxflow.project import available_templates, create_project
@@ -837,7 +838,7 @@ def run(
     total_steps = len(concrete_steps) + 1
     indexes = {step.id: index for index, step in enumerate(concrete_steps, start=1)}
 
-    def print_step_start(step: GromacsCommandStep) -> None:
+    def print_step_start(step: Step) -> None:
         index = indexes[step.id]
         console.print(
             f"[{index + 1}/{total_steps} {(index / total_steps) * 100:5.1f}%] "

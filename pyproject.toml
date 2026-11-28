@@ -38,6 +38,9 @@ build-backend = "hatchling.build"
 addopts = "-m 'not gromacs'"
 markers = ["gromacs: requires a working GROMACS installation and force field"]
 
+[tool.mypy]
+exclude = ["src/gmxflow/vendor/"]
+
 [dependency-groups]
 dev = [
     "ipywidgets>=8",

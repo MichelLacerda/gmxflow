@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -369,7 +371,7 @@ def _interaction_energy_summaries(analysis_dir: Path) -> dict[str, SeriesSummary
             label="Energia total aproximada receptor-ligante",
             path=path,
             data=data,
-            values=sum(energy_values),  # pyright: ignore[reportArgumentType]
+            values=sum(energy_values[1:], start=energy_values[0]),
             unit="kJ/mol",
         )
     return summaries
@@ -584,7 +586,7 @@ def _relative_to_output(path: Path, output_dir: Path) -> str:
     return str(path.relative_to(output_dir))
 
 
-def _render_text(payload: dict[str, object]) -> str:
+def _render_text(payload: Mapping[str, object]) -> str:
     project = payload["project"]
     assert isinstance(project, dict)
     summaries = payload["summaries"]
@@ -642,7 +644,7 @@ def _render_text(payload: dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_html(payload: dict[str, object]) -> str:
+def _render_html(payload: Mapping[str, object]) -> str:
     project = payload["project"]
     assert isinstance(project, dict)
     summaries = payload["summaries"]
@@ -704,9 +706,9 @@ def _report_sections(summaries: dict[object, object]) -> list[dict[str, object]]
 def _summary_text_line(summary: dict[str, object]) -> str:
     return (
         f"- {summary['label']}: "
-        f"{float(summary['mean']):.3f} +/- {float(summary['std']):.3f} {summary['unit']} "  # pyright: ignore[reportArgumentType]
-        f"(min={float(summary['minimum']):.3f}, "  # pyright: ignore[reportArgumentType]
-        f"max={float(summary['maximum']):.3f}, n={summary['points']})"  # pyright: ignore[reportArgumentType]
+        f"{cast(float, summary['mean']):.3f} +/- {cast(float, summary['std']):.3f} {summary['unit']} "
+        f"(min={cast(float, summary['minimum']):.3f}, "
+        f"max={cast(float, summary['maximum']):.3f}, n={summary['points']})"
     )
 
 

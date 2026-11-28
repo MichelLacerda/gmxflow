@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+from typing import Literal, cast
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 
@@ -87,10 +88,13 @@ def create_project(
         config.input.receptor_pdb = receptor
     if ligand:
         config.input.ligand_pdb = ligand
-    config.input.ligand_kind = _validate_choice(
-        ligand_kind,
-        allowed={"peptide", "small_molecule", "none"},
-        field_name="ligand_kind",
+    config.input.ligand_kind = cast(
+        Literal["peptide", "small_molecule", "none"],
+        _validate_choice(
+            ligand_kind,
+            allowed={"peptide", "small_molecule", "none"},
+            field_name="ligand_kind",
+        ),
     )
     if config.input.ligand_kind == "none":
         config.input.ligand_pdb = ""

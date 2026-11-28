@@ -153,7 +153,14 @@ class GmxFlowProject:
             from_step=from_step,
             until=until,
         )
-        return {step.id: step for step in workflow.items}
+        steps = tuple(
+            step
+            for step in workflow.items
+            if isinstance(step, GromacsCommandStep)
+        )
+        if len(steps) != len(workflow.items):
+            raise TypeError("build_workflow deve produzir apenas GromacsCommandStep")
+        return {step.id: step for step in steps}
 
     def validate(self) -> ValidationReport:
         """Check required input files, force field, and GROMACS executable.
