@@ -8,6 +8,7 @@ from typing import Literal, cast
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from gmxflow.config import GmxFlowConfig, default_config, load_config, to_toml
+from gmxflow.pipeline import PipelineBuilder
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,10 @@ class Project:
     @property
     def root(self) -> Path:
         return self.config_path.parent
+
+    @property
+    def pipeline(self) -> PipelineBuilder:
+        return PipelineBuilder(self.config, self.root, self.config_path)
 
 
 PROJECT_DIRS = (
@@ -135,10 +140,13 @@ def render_template(name: str, config: GmxFlowConfig) -> str:
 
 def available_templates() -> list[str]:
     template_root = files("gmxflow").joinpath("templates")
-    return sorted(path.name for path in template_root.iterdir() if path.name.endswith(".j2"))
     return sorted(
         path.name for path in template_root.iterdir() if path.name.endswith(".j2")
     )
+    return sorted(
+        path.name for path in template_root.iterdir() if path.name.endswith(".j2")
+    )
+
 
 def _validate_choice(value: str, allowed: set[str], field_name: str) -> str:
     normalized = value.strip()

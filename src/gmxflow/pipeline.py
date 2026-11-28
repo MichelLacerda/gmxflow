@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence as SequenceABC
+from collections.abc import Callable, Iterable, Mapping, Sequence as SequenceABC
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, TypeAlias
+from typing import Protocol, TypeAlias, cast
 
 from gmxflow.config import GmxFlowConfig
 from gmxflow.forcefields import resolve_forcefield
@@ -70,7 +71,6 @@ class Step(Protocol):
     name: str
     inputs: tuple[Artifact, ...]
     outputs: tuple[Artifact, ...]
-    parallel: bool
     version: str
     state: Mapping[str, object]
 
@@ -147,6 +147,7 @@ class GromacsCommandStep(ComposableStep):
             env=self.env,
             stdin=self.stdin,
         )
+
 
 @dataclass
 class PrepareComplexStep(GromacsCommandStep):
@@ -1319,6 +1320,409 @@ class Workflow:
         }
 
 
+@dataclass(frozen=True)
+class _LazyStep:
+    step_class: type[object]
+    args: tuple[object, ...] = ()
+    kwargs: Mapping[str, object] = field(default_factory=dict)
+    factory: Callable[[], object] | None = None
+    id: str = "custom"
+    name: str = "Custom step"
+
+
+@dataclass(frozen=True)
+class WorkflowDeclaration:
+    """Lazy linear workflow; steps materialize only at validate()."""
+
+    config: GmxFlowConfig
+    project_root: Path
+    config_path: Path
+    declarations: tuple[_LazyStep, ...] = ()
+    external_inputs: tuple[Artifact, ...] = ()
+
+    def append(self, declaration: _LazyStep) -> WorkflowDeclaration:
+        return WorkflowDeclaration(
+            self.config,
+            self.project_root,
+            self.config_path,
+            self.declarations + (declaration,),
+            self.external_inputs,
+        )
+
+    def info(self) -> dict[str, object]:
+        """Summarize declared steps without materializing them."""
+        return {"steps": [{"id": d.id, "name": d.name} for d in self.declarations]}
+
+    def validate(self) -> tuple[Step, ...]:
+        """Materialize Steps and validate their artifact dependencies; may resolve paths."""
+        steps: list[Step] = []
+        for declaration in self.declarations:
+            if declaration.factory is not None:
+                step = declaration.factory()
+            else:
+                step = declaration.step_class(
+                    *deepcopy(declaration.args), **deepcopy(dict(declaration.kwargs))
+                )
+            step = cast(Step, step)
+            _validate_step(step)
+            steps.append(step)
+        WorkflowGraph.from_workflow(
+            Sequence(*steps),
+            (
+                *_configured_external_inputs(self.config, self.project_root),
+                *self.external_inputs,
+            ),
+        )
+        return tuple(steps)
+
+
+def _configured_external_inputs(
+    config: GmxFlowConfig, root: Path
+) -> tuple[Artifact, ...]:
+    paths = [_resolve_from_config(config.input.receptor_pdb, root)]
+    if config.input.ligand_kind != "none":
+        paths.append(_resolve_from_config(config.input.ligand_pdb, root))
+    if config.input.ligand_kind == "small_molecule":
+        paths.extend(
+            (
+                _resolve_from_config(config.input.ligand_mol2, root),
+                _resolve_from_config(config.input.ligand_str, root),
+            )
+        )
+    return tuple(_path_artifact(path) for path in paths)
+
+
+def _adapt_prepare(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PrepareComplexStep.from_config(c, r, p)
+
+
+def _adapt_ligand_topology(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return LigandTopologyStep.from_config(c, r, p)
+
+
+def _adapt_assemble_complex(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return AssembleComplexStep.from_config(c, r, p)
+
+
+def _adapt_solvate(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return SolvateSystemStep.from_config(c, r, p)
+
+
+def _adapt_add_ions(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return AddIonsStep.from_config(c, r, p)
+
+
+def _adapt_analyze(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return AnalyzeTrajectoryStep.from_config(c, r, p)
+
+
+def _adapt_thermodynamics(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return ThermodynamicsStep.from_config(c, r, p)
+
+
+def _adapt_interaction_energy(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return InteractionEnergyStep.from_config(c, r, p)
+
+
+def _adapt_sasa(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return SasaStep.from_config(c, r, p)
+
+
+def _adapt_plots(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PlotAnalysisStep.from_config(c, r, p)
+
+
+def _adapt_report(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return ReportStep.from_config(c, r, p)
+
+
+def _adapt_protein_topology(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return ProteinTopologyStep.from_config(c, r)
+
+
+def _adapt_topology(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return BuildTopologyStep.from_config(c, r)
+
+
+def _adapt_box(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return CreateBoxStep.from_config(c, r)
+
+
+def _adapt_prepare_ions(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PrepareIonsStep.from_config(c, r)
+
+
+def _adapt_prepare_em(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PrepareEnergyMinimizationStep.from_config(c, r)
+
+
+def _adapt_em(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return EnergyMinimizationStep.from_config(c, r)
+
+
+def _adapt_prepare_nvt(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PrepareNvtStep.from_config(c, r)
+
+
+def _adapt_nvt(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return NvtEquilibrationStep.from_config(c, r)
+
+
+def _adapt_prepare_npt(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PrepareNptStep.from_config(c, r)
+
+
+def _adapt_npt(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return NptEquilibrationStep.from_config(c, r)
+
+
+def _adapt_prepare_production(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return PrepareProductionStep.from_config(c, r)
+
+
+def _adapt_production(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return ProductionStep.from_config(c, r)
+
+
+def _adapt_remove_jumps(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return RemovePeriodicJumpsStep.from_config(c, r)
+
+
+def _adapt_center(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return CenterTrajectoryStep.from_config(c, r)
+
+
+def _adapt_fit(c: GmxFlowConfig, r: Path, p: Path) -> Step:
+    return FitTrajectoryStep.from_config(c, r)
+
+
+_StepFactory = Callable[[GmxFlowConfig, Path, Path], Step]
+_STEP_FACTORIES: Mapping[str, _StepFactory] = MappingProxyType(
+    {
+        "prepare": _adapt_prepare,
+        "topology": _adapt_topology,
+        "ligand_topology": _adapt_ligand_topology,
+        "protein_topology": _adapt_protein_topology,
+        "assemble_complex": _adapt_assemble_complex,
+        "box": _adapt_box,
+        "solvate": _adapt_solvate,
+        "prepare_ions": _adapt_prepare_ions,
+        "add_ions": _adapt_add_ions,
+        "prepare_energy_minimization": _adapt_prepare_em,
+        "energy_minimization": _adapt_em,
+        "prepare_nvt": _adapt_prepare_nvt,
+        "nvt_equilibration": _adapt_nvt,
+        "prepare_npt": _adapt_prepare_npt,
+        "npt_equilibration": _adapt_npt,
+        "prepare_production": _adapt_prepare_production,
+        "production": _adapt_production,
+        "remove_periodic_jumps": _adapt_remove_jumps,
+        "center_trajectory": _adapt_center,
+        "fit_trajectory": _adapt_fit,
+        "analyze": _adapt_analyze,
+        "thermodynamics": _adapt_thermodynamics,
+        "interaction_energy": _adapt_interaction_energy,
+        "sasa": _adapt_sasa,
+        "plots": _adapt_plots,
+        "report": _adapt_report,
+    }
+)
+_STEP_IDS: Mapping[str, str] = MappingProxyType(
+    {
+        "prepare": "prepare",
+        "topology": "topology",
+        "ligand_topology": "ligand-topology",
+        "protein_topology": "protein-topology",
+        "assemble_complex": "assemble-complex",
+        "box": "box",
+        "solvate": "solvate",
+        "prepare_ions": "ions-grompp",
+        "add_ions": "ions",
+        "prepare_energy_minimization": "em-grompp",
+        "energy_minimization": "em",
+        "prepare_nvt": "nvt-grompp",
+        "nvt_equilibration": "nvt",
+        "prepare_npt": "npt-grompp",
+        "npt_equilibration": "npt",
+        "prepare_production": "production-grompp",
+        "production": "production",
+        "remove_periodic_jumps": "pbc-nojump",
+        "center_trajectory": "pbc-center",
+        "fit_trajectory": "fit",
+        "analyze": "analysis",
+        "thermodynamics": "thermodynamics",
+        "interaction_energy": "interaction-energy",
+        "sasa": "sasa",
+        "plots": "plots",
+        "report": "report",
+    }
+)
+
+
+@dataclass(frozen=True, init=False)
+class PipelineBuilder:
+    """Immutable explicit builder for supported concrete Steps."""
+
+    _workflow: WorkflowDeclaration
+
+    def __init__(
+        self, config: GmxFlowConfig, project_root: Path, config_path: Path
+    ) -> None:
+        object.__setattr__(
+            self,
+            "_workflow",
+            WorkflowDeclaration(
+                config.model_copy(deep=True), project_root, config_path
+            ),
+        )
+
+    def _add(self, method: str) -> PipelineBuilder:
+        step_id = _STEP_IDS[method]
+        factory = _STEP_FACTORIES[method]
+
+        def create() -> Step:
+            return factory(
+                self._workflow.config,
+                self._workflow.project_root,
+                self._workflow.config_path,
+            )
+
+        return self._with(
+            self._workflow.append(
+                _LazyStep(object, factory=create, id=step_id, name=step_id)
+            )
+        )
+
+    def _with(self, workflow: WorkflowDeclaration) -> PipelineBuilder:
+        builder = object.__new__(PipelineBuilder)
+        object.__setattr__(builder, "_workflow", workflow)
+        return builder
+
+    def info(self) -> dict[str, object]:
+        return self._workflow.info()
+
+    def validate(self) -> tuple[Step, ...]:
+        return self._workflow.validate()
+
+    def then(
+        self, custom_step_class: type[object], *args: object, **kwargs: object
+    ) -> PipelineBuilder:
+        if not isinstance(custom_step_class, type):
+            raise TypeError("then() espera uma classe de Step")
+        try:
+            from inspect import signature
+
+            signature(custom_step_class).bind(*args, **kwargs)
+        except TypeError:
+            raise
+        class_id = getattr(custom_step_class, "id", custom_step_class.__name__)
+        class_name = getattr(custom_step_class, "name", custom_step_class.__name__)
+        return self._with(
+            self._workflow.append(
+                _LazyStep(
+                    custom_step_class,
+                    deepcopy(args),
+                    MappingProxyType(deepcopy(kwargs)),
+                    id=str(class_id),
+                    name=str(class_name),
+                )
+            )
+        )
+
+    def external_input(self, artifact: Artifact) -> PipelineBuilder:
+        """Declare an artifact supplied from outside the workflow."""
+        if not isinstance(artifact, Artifact):
+            raise TypeError("external_input() espera um Artifact")
+        workflow = self._workflow
+        return self._with(
+            WorkflowDeclaration(
+                workflow.config,
+                workflow.project_root,
+                workflow.config_path,
+                workflow.declarations,
+                workflow.external_inputs + (artifact,),
+            )
+        )
+
+    def prepare(self) -> PipelineBuilder:
+        return self._add("prepare")
+
+    def topology(self) -> PipelineBuilder:
+        return self._add("topology")
+
+    def ligand_topology(self) -> PipelineBuilder:
+        return self._add("ligand_topology")
+
+    def protein_topology(self) -> PipelineBuilder:
+        return self._add("protein_topology")
+
+    def assemble_complex(self) -> PipelineBuilder:
+        return self._add("assemble_complex")
+
+    def box(self) -> PipelineBuilder:
+        return self._add("box")
+
+    def solvate(self) -> PipelineBuilder:
+        return self._add("solvate")
+
+    def prepare_ions(self) -> PipelineBuilder:
+        return self._add("prepare_ions")
+
+    def add_ions(self) -> PipelineBuilder:
+        return self._add("add_ions")
+
+    def prepare_energy_minimization(self) -> PipelineBuilder:
+        return self._add("prepare_energy_minimization")
+
+    def energy_minimization(self) -> PipelineBuilder:
+        return self._add("energy_minimization")
+
+    def prepare_nvt(self) -> PipelineBuilder:
+        return self._add("prepare_nvt")
+
+    def nvt_equilibration(self) -> PipelineBuilder:
+        return self._add("nvt_equilibration")
+
+    def prepare_npt(self) -> PipelineBuilder:
+        return self._add("prepare_npt")
+
+    def npt_equilibration(self) -> PipelineBuilder:
+        return self._add("npt_equilibration")
+
+    def prepare_production(self) -> PipelineBuilder:
+        return self._add("prepare_production")
+
+    def production(self) -> PipelineBuilder:
+        return self._add("production")
+
+    def remove_periodic_jumps(self) -> PipelineBuilder:
+        return self._add("remove_periodic_jumps")
+
+    def center_trajectory(self) -> PipelineBuilder:
+        return self._add("center_trajectory")
+
+    def fit_trajectory(self) -> PipelineBuilder:
+        return self._add("fit_trajectory")
+
+    def analyze(self) -> PipelineBuilder:
+        return self._add("analyze")
+
+    def thermodynamics(self) -> PipelineBuilder:
+        return self._add("thermodynamics")
+
+    def interaction_energy(self) -> PipelineBuilder:
+        return self._add("interaction_energy")
+
+    def sasa(self) -> PipelineBuilder:
+        return self._add("sasa")
+
+    def plots(self) -> PipelineBuilder:
+        return self._add("plots")
+
+    def report(self) -> PipelineBuilder:
+        return self._add("report")
+
+
 def _flatten_workflow_items(workflow: WorkflowItem) -> Iterable[Step]:
     if isinstance(workflow, Sequence):
         for item in workflow.items:
@@ -1371,11 +1775,14 @@ class WorkflowGraph:
                 for branch in item.branches:
                     branch_entries, branch_exits = visit(branch)
                     branch_nodes = _workflow_step_ids(branch)
-                    if any(not steps[step_id].parallel for step_id in branch_nodes):
+                    if any(
+                        not getattr(steps[step_id], "parallel", False)
+                        for step_id in branch_nodes
+                    ):
                         ineligible = sorted(
                             step_id
                             for step_id in branch_nodes
-                            if not steps[step_id].parallel
+                            if not getattr(steps[step_id], "parallel", False)
                         )
                         raise ValueError(
                             "Etapas não elegíveis para Parallel: "
@@ -1507,7 +1914,8 @@ def _validate_step(step: Step) -> None:
         raise ValueError("Step.id deve ser uma string não vazia")
     if not isinstance(step.name, str) or not step.name.strip():
         raise ValueError(f"Step {step.id!r} precisa de um name não vazio")
-    if not isinstance(step.parallel, bool):
+    parallel = getattr(step, "parallel", False)
+    if not isinstance(parallel, bool):
         raise ValueError(f"Step {step.id!r}: parallel deve ser bool")
     if not isinstance(step.version, str) or not step.version.strip():
         raise ValueError(f"Step {step.id!r}: version deve ser uma string não vazia")
@@ -1672,8 +2080,6 @@ def _resolve_from_config(value: str, config_dir: Path) -> Path:
     if path.is_absolute():
         return path
     return config_dir / path
-
-
 
 
 def _gmx_command(config: GmxFlowConfig) -> str:

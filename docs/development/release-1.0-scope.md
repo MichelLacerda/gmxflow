@@ -257,6 +257,32 @@ composição ativos.
 
 **Escopo:** `Project.open("project.toml")`, `project.pipeline`, métodos
 explícitos para os Steps internos já suportados e `.then(CustomStep, ...)`.
+Cada método corresponde a uma única classe concreta: `prepare`, `topology`
+(`BuildTopologyStep`), `ligand_topology`, `protein_topology`,
+`assemble_complex`, `box`, `solvate`, `prepare_ions`, `add_ions`,
+`prepare_energy_minimization`, `energy_minimization`, `prepare_nvt`,
+`nvt_equilibration`, `prepare_npt`, `npt_equilibration`,
+`prepare_production`, `production`, `remove_periodic_jumps`,
+`center_trajectory`, `fit_trajectory`, `analyze`, `thermodynamics`,
+`interaction_energy`, `sasa`, `plots` e `report`. O encadeamento declara
+etapas em ordem, sem expandir receitas. Em workflows de molécula pequena, o
+usuário compõe explicitamente `ligand_topology`, `protein_topology` e
+`assemble_complex`.
+
+As declarações e `info()` são lazy: não chamam `from_config`, resolvem force
+field, chamam `Path.resolve`, tocam arquivos ou iniciam processos. A
+materialização e validação de dependências ocorre somente em
+`Workflow.validate()`; essa fronteira pode resolver caminhos e consultar o
+filesystem durante a construção de Steps.
+
+Inputs configurados no projeto (`receptor_pdb`, `ligand_pdb` quando aplicável e
+`ligand_mol2`/`ligand_str` para moléculas pequenas) são reconhecidos como
+artefatos externos. Workflows customizados declaram outros inputs explicitamente
+com `pipeline.external_input(Artifact(...))`; um input sem produtor e sem essa
+declaração é inválido. Classes passadas a `.then()` podem declarar `id` e `name`
+como atributos de classe para aparecerem em `info()`. Sem esses atributos, o
+nome da classe é usado como identificador e nome resumido; o construtor só roda
+em `validate()`.
 
 **Não escopo:** plugins autodetectados, registro global, execução paralela ou
 montagem automática de uma receita inteira.

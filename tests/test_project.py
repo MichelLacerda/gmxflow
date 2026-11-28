@@ -4,7 +4,13 @@ from pathlib import Path
 import pytest
 
 from gmxflow.config import default_config
-from gmxflow.project import Project, available_templates, create_project, render_template
+from gmxflow.project import (
+    Project,
+    available_templates,
+    create_project,
+    render_template,
+)
+from gmxflow.pipeline import Artifact
 
 
 def test_available_templates_contains_mdp_templates() -> None:
@@ -29,6 +35,173 @@ def test_domain_project_open_loads_config_and_resolves_root(tmp_path: Path) -> N
     assert project.config.project.name == "domain-test"
     assert project.config_path == config_path.resolve()
     assert project.root == tmp_path.resolve()
+
+
+def test_pipeline_chaining_is_lazy_ordered_and_immutable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config_path = tmp_path / "project.toml"
+    config_path.write_text('[project]\nname = "lazy"\n', encoding="utf-8")
+    project = Project.open(config_path)
+    original = project.pipeline
+    events: list[str] = []
+    monkeypatch.setattr(
+        "gmxflow.pipeline.resolve_forcefield",
+        lambda *a, **k: events.append("forcefield"),
+    )
+    monkeypatch.setattr(
+        Path,
+        "resolve",
+        lambda self, *a, **k: (_ for _ in ()).throw(AssertionError("resolve")),
+    )
+
+    workflow = original.prepare().topology().solvate()
+    info = workflow.info()
+
+    assert [step["id"] for step in info["steps"]] == ["prepare", "topology", "solvate"]
+    assert all("inputs" not in step and "outputs" not in step for step in info["steps"])
+    assert original.info()["steps"] == []
+    assert events == []
+
+
+def test_pipeline_prepare_validates_configured_receptor_as_external_input(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config_path = tmp_path / "project.toml"
+    config_path.write_text(
+        '[project]\nname = "external-input"\n\n[input]\nreceptor_pdb = "inputs/receptor.pdb"\n',
+        encoding="utf-8",
+    )
+    project = Project.open(config_path)
+    monkeypatch.setattr(
+        "gmxflow.pipeline.GromacsCommandStep.run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("execution")),
+    )
+
+    steps = project.pipeline.prepare().validate()
+
+    assert [step.id for step in steps] == ["prepare"]
+    assert str((tmp_path / "inputs/receptor.pdb").resolve()) in {
+        artifact.key for artifact in steps[0].inputs
+    }
+
+
+def test_pipeline_requires_explicit_custom_external_input(tmp_path: Path) -> None:
+    project = Project.open(create_project("custom-external", tmp_path) / "project.toml")
+    artifact = Artifact("external.gro", "gro")
+
+    class Consumer:
+        def __init__(self):
+            self.id, self.name = "consume", "Consume"
+            self.inputs, self.outputs = (artifact,), ()
+            self.version, self.state = "1", {}
+
+        def run(self, context):
+            pass
+
+    with pytest.raises(ValueError, match="sem origem"):
+        project.pipeline.then(Consumer).validate()
+    steps = project.pipeline.external_input(artifact).then(Consumer).validate()
+    assert [step.id for step in steps] == ["consume"]
+
+
+def test_custom_step_without_parallel_attribute_validates(tmp_path: Path) -> None:
+    project = Project.open(
+        create_project("custom-no-parallel", tmp_path) / "project.toml"
+    )
+    artifact = Artifact("external.gro", "gro")
+
+    class Consumer:
+        def __init__(self):
+            self.id, self.name = "consume", "Consume"
+            self.inputs, self.outputs = (artifact,), ()
+            self.version, self.state = "1", {}
+
+        def run(self, context):
+            pass
+
+    steps = project.pipeline.external_input(artifact).then(Consumer).validate()
+
+    assert [step.id for step in steps] == ["consume"]
+
+
+def test_custom_step_summaries_use_class_identity_without_instantiation(
+    tmp_path: Path,
+) -> None:
+    project = Project.open(create_project("custom-summary", tmp_path) / "project.toml")
+    calls: list[str] = []
+
+    class First:
+        def __init__(self):
+            calls.append("first")
+
+    class Second:
+        id = "declared-id"
+        name = "Declared name"
+
+        def __init__(self):
+            calls.append("second")
+
+    info = project.pipeline.then(First).then(Second).info()
+    assert info["steps"] == [
+        {"id": "First", "name": "First"},
+        {"id": "declared-id", "name": "Declared name"},
+    ]
+    assert calls == []
+
+
+def test_pipeline_then_checks_constructor_and_materialized_step_contract(
+    tmp_path: Path,
+) -> None:
+    project_dir = tmp_path / "custom"
+    project_dir.mkdir()
+    config_path = project_dir / "project.toml"
+    config_path.write_text('[project]\nname = "custom"\n', encoding="utf-8")
+    project = Project.open(config_path)
+
+    class Custom:
+        def __init__(self, required: int):
+            self.id, self.name = "custom", "Custom"
+            self.inputs, self.outputs = (Artifact("missing", "gro"),), ()
+            self.parallel, self.version, self.state = False, "1", {}
+
+        def run(self, context):
+            pass
+
+    with pytest.raises(TypeError):
+        project.pipeline.then(Custom)
+    with pytest.raises(TypeError):
+        project.pipeline.then(object(), 1)
+    workflow = project.pipeline.then(Custom, 1)
+    with pytest.raises(ValueError, match="sem origem"):
+        workflow.validate()
+
+    class Producer(Custom):
+        def __init__(self):
+            self.id, self.name = "producer", "Producer"
+            self.inputs, self.outputs = (), (Artifact("shared", "gro"),)
+            self.parallel, self.version, self.state = False, "1", {}
+
+        def run(self, context):
+            pass
+
+    class WrongConsumer(Custom):
+        def __init__(self):
+            self.id, self.name = "consumer", "Consumer"
+            self.inputs, self.outputs = (Artifact("shared", "top"),), ()
+            self.parallel, self.version, self.state = False, "1", {}
+
+        def run(self, context):
+            pass
+
+    with pytest.raises(ValueError, match="Tipo incompatível"):
+        project.pipeline.then(Producer).then(WrongConsumer).validate()
+
+    class Bad:
+        pass
+
+    with pytest.raises((ValueError, AttributeError, TypeError)):
+        project.pipeline.then(Bad).validate()
 
 
 def test_render_md_template_uses_computed_production_steps() -> None:
@@ -61,7 +234,7 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     assert "GmxFlowProject.open('project.toml')" in notebook_code
     assert "project.edit_config()" in notebook_code
     assert "project.validate()" in notebook_code
-    assert 'steps = project.steps()' in notebook_code
+    assert "steps = project.steps()" in notebook_code
     assert 'steps["prepare"]' in notebook_code
     assert 'steps["topology"]' in notebook_code
     assert 'steps["ligand-topology"]' in notebook_code
@@ -72,11 +245,21 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     assert "project.workflow()" not in notebook_code
     assert notebook_code.index('steps["prepare"]') < notebook_code.index('steps["box"]')
     assert notebook_code.index('steps["box"]') < notebook_code.index('steps["solvate"]')
-    assert notebook_code.index('steps["solvate"]') < notebook_code.index('steps["production"]')
-    assert notebook_code.index('steps["production"]') < notebook_code.index('steps["analysis"]')
-    assert notebook_code.index('steps["analysis"]') < notebook_code.index('steps["thermodynamics"]')
-    assert notebook_code.index('steps["thermodynamics"]') < notebook_code.index('steps["plots"]')
-    assert notebook_code.index('steps["plots"]') < notebook_code.index('steps["report"]')
+    assert notebook_code.index('steps["solvate"]') < notebook_code.index(
+        'steps["production"]'
+    )
+    assert notebook_code.index('steps["production"]') < notebook_code.index(
+        'steps["analysis"]'
+    )
+    assert notebook_code.index('steps["analysis"]') < notebook_code.index(
+        'steps["thermodynamics"]'
+    )
+    assert notebook_code.index('steps["thermodynamics"]') < notebook_code.index(
+        'steps["plots"]'
+    )
+    assert notebook_code.index('steps["plots"]') < notebook_code.index(
+        'steps["report"]'
+    )
     assert "execution_report = project.run_workflow(workflow)" in notebook_code
     assert "project.show_execution(execution_report)" in notebook_code
     assert "project.show_report()" in notebook_code
@@ -114,7 +297,10 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     assert "gmxflow clean --project project.toml" in readme_text
     assert "gmxflow render-templates --project project.toml" in readme_text
     assert "gmxflow report --project project.toml" in readme_text
-    assert "gmxflow startproject novo_projeto --ligand-kind small_molecule --profile smoke --gpu off" in readme_text
+    assert (
+        "gmxflow startproject novo_projeto --ligand-kind small_molecule --profile smoke --gpu off"
+        in readme_text
+    )
     assert "gmxflow prepare-ligand --project project.toml" in readme_text
     assert "sudo apt install openbabel" in readme_text
     assert "obabel inputs/ligand.pdb -O inputs/ligand.mol2" in readme_text
@@ -148,9 +334,9 @@ def test_create_project_accepts_initial_pipeline_options(tmp_path: Path) -> None
     assert 'ligand_kind = "small_molecule"' in config_text
     assert 'gpu = "off"' in config_text
     assert 'profile = "smoke"' in config_text
-    assert "nsteps          = 10" in (project_dir / "work" / "prod" / "md.mdp").read_text(
-        encoding="utf-8"
-    )
+    assert "nsteps          = 10" in (
+        project_dir / "work" / "prod" / "md.mdp"
+    ).read_text(encoding="utf-8")
 
 
 def test_create_project_supports_protein_without_ligand(tmp_path: Path) -> None:
@@ -167,12 +353,16 @@ def test_create_project_supports_protein_without_ligand(tmp_path: Path) -> None:
     assert 'ligand_kind = "none"' in config_text
 
 
-def test_create_project_rejects_invalid_initial_pipeline_options(tmp_path: Path) -> None:
+def test_create_project_rejects_invalid_initial_pipeline_options(
+    tmp_path: Path,
+) -> None:
     with pytest.raises(ValueError, match="ligand_kind inválido"):
         create_project(name="invalid", destination=tmp_path, ligand_kind="drug")
 
 
-def test_create_project_refuses_existing_directory_without_force(tmp_path: Path) -> None:
+def test_create_project_refuses_existing_directory_without_force(
+    tmp_path: Path,
+) -> None:
     create_project(name="existing", destination=tmp_path)
 
     with pytest.raises(FileExistsError):
