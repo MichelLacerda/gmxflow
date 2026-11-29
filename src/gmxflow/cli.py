@@ -76,6 +76,17 @@ def _open_project(config_path: Path) -> Project:
         raise typer.BadParameter(f"Não foi possível carregar {path}: {error}") from error
 
 
+def _load_pipeline(project: Project) -> PipelineBuilder:
+    """Load a user-authored pipeline and report its import/build errors cleanly."""
+    try:
+        return project.load_pipeline()
+    except Exception as error:
+        raise typer.BadParameter(
+            f"Não foi possível carregar a pipeline "
+            f"{project.config.pipeline.file}: {error}"
+        ) from error
+
+
 @dataclass(frozen=True)
 class ResidueInfo:
     chain: str
@@ -138,7 +149,7 @@ def forcefield_validate(
     """Verifica se a pasta contém a estrutura mínima de um force field GROMACS."""
     try:
         valid_directory = validate_forcefield_directory(directory)
-    except (FileNotFoundError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
     console.print(f"Force field válido: [bold]{valid_directory}[/bold]")
 
@@ -218,7 +229,7 @@ def startproject(
             gpu=gpu,
             profile=profile,
         )
-    except (FileExistsError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     console.print(f"Projeto criado em: [bold]{project_dir}[/bold]")
@@ -236,7 +247,7 @@ def validate(
     """Valida a configuração e a pipeline declarada pelo projeto."""
     project = _open_project(config)
     try:
-        steps = project.load_pipeline().validate()
+        steps = _load_pipeline(project).validate()
     except (
         OSError,
         ImportError,
@@ -330,7 +341,7 @@ def plan(
     """Mostra as etapas declaradas no arquivo de pipeline do projeto."""
     project = _open_project(config)
     try:
-        steps = project.load_pipeline().validate()
+        steps = _load_pipeline(project).validate()
     except (
         OSError,
         ImportError,
@@ -380,7 +391,7 @@ def render_templates_command(
             project_root=config_path.parent,
             force=force,
         )
-    except FileExistsError as error:
+    except OSError as error:
         raise typer.BadParameter(str(error)) from error
 
     for item in rendered:
@@ -397,7 +408,10 @@ def setup_workspace(
     """Garante work/ e renderiza apenas templates .mdp ausentes."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
-    setup = ensure_workspace(config=loaded, project_root=config_path.parent)
+    try:
+        setup = ensure_workspace(config=loaded, project_root=config_path.parent)
+    except OSError as error:
+        raise typer.BadParameter(f"Não foi possível preparar o workspace: {error}") from error
 
     console.print(f"Workspace preparado: [bold]{setup.work_root}[/bold]")
     for directory in setup.directories:
@@ -428,11 +442,14 @@ def clean(
     """Remove artefatos regeneráveis de work/."""
     _load_config(config)
     config_path = config.expanduser().resolve()
-    result = clean_workspace(
-        project_root=config_path.parent,
-        remove_templates=templates,
-        all_work=all_work,
-    )
+    try:
+        result = clean_workspace(
+            project_root=config_path.parent,
+            remove_templates=templates,
+            all_work=all_work,
+        )
+    except OSError as error:
+        raise typer.BadParameter(f"Não foi possível limpar o workspace: {error}") from error
 
     console.print(f"Workspace limpo: [bold]{result.work_root}[/bold]")
     for path in result.removed_paths:
@@ -478,7 +495,7 @@ def prepare_complex(
             remove_resnames=tuple(loaded.input.remove_resnames),
             force=force,
         )
-    except (FileExistsError, FileNotFoundError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         raise typer.BadParameter(str(error)) from error
 
     console.print(f"Complexo preparado: [bold]{result.complex_pdb}[/bold]")
@@ -515,7 +532,7 @@ def prepare_ligand(
             project_root=config_path.parent,
             force_field_dir=force_field_dir,
         )
-    except (FileNotFoundError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     console.print(f"Ligante preparado: [bold]{result.resname}[/bold]")
@@ -548,7 +565,7 @@ def assemble_complex(
             project_root=config_path.parent,
             topology_output=topology_output,
         )
-    except (FileNotFoundError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     console.print(f"Complexo montado: [bold]{result.complex_gro}[/bold]")
@@ -692,7 +709,7 @@ def analyze(
 
     try:
         results = run_analysis(loaded, project_root=config_path.parent)
-    except RuntimeError as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     for result in results:
@@ -714,7 +731,7 @@ def interaction_energy(
 
     try:
         results = run_interaction_energy(loaded, project_root=config_path.parent)
-    except RuntimeError as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     for result in results:
@@ -736,7 +753,7 @@ def thermodynamics(
 
     try:
         results = run_thermodynamic_analysis(loaded, project_root=config_path.parent)
-    except RuntimeError as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     for result in results:
@@ -759,7 +776,7 @@ def sasa(
 
     try:
         results = run_sasa_analysis(loaded, project_root=config_path.parent)
-    except RuntimeError as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
     for result in results:
@@ -849,7 +866,7 @@ def run(
     project = _open_project(config_path)
 
     try:
-        workflow = project.load_pipeline().select_steps(
+        workflow = _load_pipeline(project).select_steps(
             from_step=from_step, until=until
         )
         steps = workflow.validate()
@@ -860,7 +877,7 @@ def run(
                         f"Arquivo de entrada não encontrado: {path}"
                     )
     except (
-        FileNotFoundError,
+        OSError,
         ImportError,
         SyntaxError,
         TypeError,
