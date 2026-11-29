@@ -98,7 +98,13 @@ class ResidueInfo:
 @forcefield_app.command("path")
 def forcefield_path() -> None:
     """Mostra o diretório central de force fields deste usuário."""
-    console.print(user_forcefield_root())
+    try:
+        root = user_forcefield_root()
+    except (OSError, RuntimeError) as error:
+        raise typer.BadParameter(
+            f"Não foi possível resolver o diretório central de force fields: {error}"
+        ) from error
+    console.print(root)
     if FORCEFIELD_ENV in os.environ:
         console.print(f"Diretório definido por {FORCEFIELD_ENV}.")
 
@@ -106,11 +112,17 @@ def forcefield_path() -> None:
 @forcefield_app.command("list")
 def forcefield_list() -> None:
     """Lista force fields instalados no diretório central do usuário."""
-    locations = list_user_forcefields()
+    try:
+        root = user_forcefield_root()
+        locations = list_user_forcefields()
+    except (OSError, RuntimeError) as error:
+        raise typer.BadParameter(
+            f"Não foi possível listar force fields no diretório do usuário: {error}"
+        ) from error
     if not locations:
-        console.print(f"Nenhum force field instalado em {user_forcefield_root()}")
+        console.print(f"Nenhum force field instalado em {root}")
         return
-    table = Table(title=f"Force fields em {user_forcefield_root()}")
+    table = Table(title=f"Force fields em {root}")
     table.add_column("Nome")
     table.add_column("Diretório")
     for location in locations:
@@ -131,7 +143,12 @@ def forcefield_locate(
     ] = Path("."),
 ) -> None:
     """Mostra qual cópia do force field será usada para um projeto."""
-    location = resolve_forcefield(name, project_dir.expanduser().resolve())
+    try:
+        location = resolve_forcefield(name, project_dir.expanduser().resolve())
+    except (OSError, RuntimeError, ValueError) as error:
+        raise typer.BadParameter(
+            f"Não foi possível localizar o force field {name!r}: {error}"
+        ) from error
     if location is None:
         console.print(f"Force field não encontrado: {name}")
         raise typer.Exit(code=1)
