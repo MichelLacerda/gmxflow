@@ -9,13 +9,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
 
+from gmxflow.command import Command, CommandSpec, ProcessCommand
 from gmxflow.command_executor import CommandResult
 from gmxflow.config import GmxFlowConfig
 from gmxflow.forcefields import resolve_forcefield
 
 if TYPE_CHECKING:
     from gmxflow.command_executor import CommandExecutor
-    from gmxflow.executor import WorkflowExecutionReport
+    from gmxflow.executor import WorkflowExecutionReport, WorkflowStepResult
 
 
 REAL_EXECUTION_STEPS = frozenset(
@@ -102,7 +103,7 @@ class RunContext(Protocol):
 
     def run_command(
         self,
-        argv: SequenceABC[str],
+        command: Command | CommandSpec | SequenceABC[str],
         *,
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
@@ -137,11 +138,22 @@ class GromacsCommandStep(ComposableStep):
             context.input_path(artifact)
         for artifact in self.outputs:
             context.output_path(artifact)
-        context.run_command(
-            self.command,
-            cwd=self.workdir,
-            env=self.env,
-            stdin=self.stdin,
+        for command in self.commands():
+            context.run_command(command)
+
+    def commands(self) -> tuple[ProcessCommand, ...]:
+        """Build the process commands for this Step without executing them."""
+        return (
+            ProcessCommand(
+                CommandSpec(
+                    argv=self.command,
+                    cwd=self.workdir,
+                    env=self.env,
+                    stdin=self.stdin,
+                    inputs=self.input_paths,
+                    outputs=self.output_paths,
+                )
+            ),
         )
 
 
@@ -1349,6 +1361,23 @@ class WorkflowDeclaration:
         """Summarize declared steps without materializing them."""
         return {"steps": [{"id": d.id, "name": d.name} for d in self.declarations]}
 
+    def commands(self) -> tuple[dict[str, str], ...]:
+        """Build and inspect the commands contributed by declared Steps."""
+        command_plan: list[dict[str, str]] = []
+        for step in self.validate():
+            step_commands: Callable[[], list[Command]] | None = getattr(
+                step, "commands", None
+            )
+            if not callable(step_commands):
+                continue
+            for command in step_commands():
+                if not isinstance(command, Command):
+                    raise TypeError(
+                        f"Step {step.id!r}.commands() deve retornar objetos Command"
+                    )
+                command_plan.append({"step": step.id, "command": command.info()})
+        return tuple(command_plan)
+
     def validate(self) -> tuple[Step, ...]:
         """Materialize Steps and validate their artifact dependencies; may resolve paths."""
         if not self.declarations:
@@ -1372,13 +1401,21 @@ class WorkflowDeclaration:
 
     def _project_inputs(self, steps: SequenceABC[Step]) -> tuple[Artifact, ...]:
         used = {artifact.key for step in steps for artifact in step.inputs}
-        configured = tuple(
-            artifact
-            for artifact in _configured_external_inputs(self.config, self.project_root)
-            if artifact.key in used
-        )
-        custom = tuple(item for item in self.external_inputs if item.key in used)
-        return (*configured, *custom)
+        produced = {artifact.key for step in steps for artifact in step.outputs}
+        external: dict[str, Artifact] = {}
+        for artifact in _configured_external_inputs(self.config, self.project_root):
+            if artifact.key in used and artifact.key not in produced:
+                external.setdefault(artifact.key, artifact)
+        for step in steps:
+            if not isinstance(step, GromacsCommandStep):
+                continue
+            for artifact, path in zip(step.inputs, step.input_paths, strict=True):
+                if artifact.key not in produced:
+                    external.setdefault(artifact.key, _path_artifact(path))
+        for artifact in self.external_inputs:
+            if artifact.key in used and artifact.key not in produced:
+                external.setdefault(artifact.key, artifact)
+        return tuple(external.values())
 
     def run(
         self,
@@ -1387,6 +1424,8 @@ class WorkflowDeclaration:
         state_path: Path | None = None,
         dry_run: bool = False,
         command_executor: CommandExecutor | None = None,
+        on_step_start: Callable[[Step], None] | None = None,
+        on_step_done: Callable[[WorkflowStepResult], None] | None = None,
     ) -> WorkflowExecutionReport:
         """Execute this declared workflow through the shared executor."""
         from gmxflow.executor import run_workflow_graph, run_workspace_setup
@@ -1431,15 +1470,15 @@ class WorkflowDeclaration:
         )
         if dry_run:
             return preflight
+        if any(isinstance(step, GromacsCommandStep) for step in steps):
+            self._validate_gromacs_requirements()
+            run_workspace_setup(self.config, self.project_root)
         for artifact_key in graph.project_inputs:
             input_path = preflight.artifact_paths[artifact_key]
             if not input_path.exists() or not os.access(input_path, os.R_OK):
                 raise FileNotFoundError(
                     f"Arquivo de entrada não encontrado: {input_path}"
                 )
-        if any(isinstance(step, GromacsCommandStep) for step in steps):
-            self._validate_gromacs_requirements()
-            run_workspace_setup(self.config, self.project_root)
         return run_workflow_graph(
             graph,
             project_root=self.project_root,
@@ -1447,6 +1486,8 @@ class WorkflowDeclaration:
             state_path=state_path,
             dry_run=dry_run,
             command_executor=command_executor,
+            on_step_start=on_step_start,
+            on_step_done=on_step_done,
         )
 
     def _validate_gromacs_requirements(self) -> None:
@@ -1704,6 +1745,9 @@ class PipelineBuilder:
     def validate(self) -> tuple[Step, ...]:
         return self._workflow.validate()
 
+    def commands(self) -> tuple[dict[str, str], ...]:
+        return self._workflow.commands()
+
     def run(
         self,
         *,
@@ -1711,12 +1755,16 @@ class PipelineBuilder:
         state_path: Path | None = None,
         dry_run: bool = False,
         command_executor: CommandExecutor | None = None,
+        on_step_start: Callable[[Step], None] | None = None,
+        on_step_done: Callable[[WorkflowStepResult], None] | None = None,
     ) -> WorkflowExecutionReport:
         return self._workflow.run(
             artifact_paths=artifact_paths,
             state_path=state_path,
             dry_run=dry_run,
             command_executor=command_executor,
+            on_step_start=on_step_start,
+            on_step_done=on_step_done,
         )
 
     def then(

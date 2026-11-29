@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 from typer.testing import CliRunner
 
-from gmxflow.api import GmxFlowProject
 from gmxflow.cli import app
 from gmxflow.config import to_toml
 from gmxflow.executor import WorkflowStepResult, WorkflowStepStatus
+from gmxflow.project import Project
 
 
 def test_cli_startproject_creates_project(tmp_path: Path) -> None:
@@ -290,28 +290,32 @@ def test_cli_run_without_until_executes_full_pipeline(
     project = tmp_path / "cli_project"
     calls: dict[str, object] = {}
 
-    def fake_run_workflow(self, workflow, **kwargs):
-        calls["project_root"] = self.root
-        calls["step_ids"] = [step.id for step in workflow.items]
-        calls["state_name"] = kwargs["state_name"]
-        for step in workflow.items:
+    def fake_pipeline_run(self, **kwargs):
+        steps = self.validate()
+        calls["project_root"] = self._workflow.project_root
+        calls["step_ids"] = [step.id for step in steps]
+        calls["state_path"] = kwargs["state_path"]
+        for step in steps:
             kwargs["on_step_start"](step)
             kwargs["on_step_done"](
                 WorkflowStepResult(
                     step_id=step.id,
                     status=WorkflowStepStatus.SUCCEEDED,
-                    log_path=self.root / "work" / "logs" / f"{step.id}.log",
+                    log_path=self._workflow.project_root
+                    / "work"
+                    / "logs"
+                    / f"{step.id}.log",
                 )
             )
         return SimpleNamespace()
 
-    monkeypatch.setattr("gmxflow.cli.GmxFlowProject.run_workflow", fake_run_workflow)
+    monkeypatch.setattr("gmxflow.pipeline.PipelineBuilder.run", fake_pipeline_run)
 
     result = runner.invoke(app, ["run", "--project", str(project / "project.toml")])
 
     assert result.exit_code == 0
     assert calls["project_root"] == project
-    assert calls["state_name"] == "state.json"
+    assert calls["state_path"] == Path("work/state.json")
     assert calls["step_ids"] == [
         "prepare",
         "topology",
@@ -349,20 +353,24 @@ def test_cli_run_until_analysis_is_allowed(tmp_path: Path, monkeypatch) -> None:
     project = tmp_path / "cli_project"
     calls: dict[str, object] = {}
 
-    def fake_run_workflow(self, workflow, **kwargs):
-        calls["step_ids"] = [step.id for step in workflow.items]
-        for step in workflow.items:
+    def fake_pipeline_run(self, **kwargs):
+        steps = self.validate()
+        calls["step_ids"] = [step.id for step in steps]
+        for step in steps:
             kwargs["on_step_start"](step)
             kwargs["on_step_done"](
                 WorkflowStepResult(
                     step_id=step.id,
                     status=WorkflowStepStatus.SUCCEEDED,
-                    log_path=self.root / "work" / "logs" / f"{step.id}.log",
+                    log_path=self._workflow.project_root
+                    / "work"
+                    / "logs"
+                    / f"{step.id}.log",
                 )
             )
         return SimpleNamespace()
 
-    monkeypatch.setattr("gmxflow.cli.GmxFlowProject.run_workflow", fake_run_workflow)
+    monkeypatch.setattr("gmxflow.pipeline.PipelineBuilder.run", fake_pipeline_run)
 
     result = runner.invoke(
         app,
@@ -464,7 +472,7 @@ def test_cli_run_strict_inputs_requires_small_molecule_parameters(
 
     project_dir = tmp_path / "ligand_project"
     config_path = project_dir / "project.toml"
-    project = GmxFlowProject.open(config_path)
+    project = Project.open(config_path)
     project.config.input.ligand_kind = "small_molecule"
     project.config.input.ligand_mol2 = "inputs/ligand.mol2"
     project.config.input.ligand_str = "inputs/ligand.str"

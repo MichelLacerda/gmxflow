@@ -83,6 +83,27 @@ class Command(ABC):
 
 
 @dataclass(frozen=True)
+class ProcessCommand(Command):
+    """Executable wrapper around a complete immutable process specification."""
+
+    specification: CommandSpec
+
+    def build(self) -> CommandSpec:
+        return self.specification
+
+    def info(self) -> str:
+        spec = self.specification
+        return "\n".join(
+            (
+                f"argv: {spec.argv}",
+                f"cwd: {spec.cwd}",
+                f"inputs: {spec.inputs}",
+                f"outputs: {spec.outputs}",
+            )
+        )
+
+
+@dataclass(frozen=True)
 class GromacsCommand(Command):
     """Lazy builder for a GROMACS subcommand using explicit option flags."""
 

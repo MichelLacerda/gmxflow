@@ -14,6 +14,7 @@ from types import MappingProxyType
 from time import perf_counter
 from typing import Callable
 
+from gmxflow.command import Command, CommandSpec
 from gmxflow.command_executor import (
     CommandExecutionError,
     CommandExecutor,
@@ -411,22 +412,34 @@ class _WorkflowRunContext:
 
     def run_command(
         self,
-        argv: Sequence[str],
+        command: Command | CommandSpec | Sequence[str],
         *,
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
     ) -> CommandResult:
-        from gmxflow.command import CommandSpec
-
+        if isinstance(command, Command):
+            if cwd is not None or env is not None or stdin is not None:
+                raise ValueError(
+                    "Não passe cwd, env ou stdin junto com um objeto Command"
+                )
+            specification = command.build()
+        elif isinstance(command, CommandSpec):
+            if cwd is not None or env is not None or stdin is not None:
+                raise ValueError("Não passe cwd, env ou stdin junto com um CommandSpec")
+            specification = command
+        else:
+            if isinstance(command, (str, bytes)):
+                raise TypeError("run_command exige argv como sequência de strings")
+            specification = CommandSpec(
+                tuple(command),
+                cwd=cwd,
+                env=env or {},
+                stdin=stdin,
+            )
         try:
             result = self._command_executor.run(
-                CommandSpec(
-                    tuple(argv),
-                    cwd=cwd,
-                    env=env or {},
-                    stdin=stdin,
-                ),
+                specification,
                 default_cwd=self.project_root,
             )
         except CommandExecutionError as error:

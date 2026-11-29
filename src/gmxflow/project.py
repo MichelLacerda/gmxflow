@@ -3,20 +3,50 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from gmxflow.config import GmxFlowConfig, default_config, load_config, to_toml
 from gmxflow.pipeline import PipelineBuilder
 
+if TYPE_CHECKING:
+    from gmxflow.executor import WorkflowExecutionReport
+    from gmxflow.workspace import CleanResult
 
-@dataclass(frozen=True)
+
+@dataclass
 class Project:
     """Domain view of a project configuration and its filesystem location."""
 
     config_path: Path
     config: GmxFlowConfig
+
+    @classmethod
+    def create(
+        cls,
+        name: str,
+        destination: str | Path = ".",
+        *,
+        receptor: str | None = None,
+        ligand: str | None = None,
+        ligand_kind: str = "peptide",
+        gpu: str = "auto",
+        profile: str = "standard",
+        force: bool = False,
+    ) -> Project:
+        """Create a project folder with its configuration and notebook."""
+        project_dir = create_project(
+            name=name,
+            destination=Path(destination).expanduser().resolve(),
+            force=force,
+            receptor=receptor,
+            ligand=ligand,
+            ligand_kind=ligand_kind,
+            gpu=gpu,
+            profile=profile,
+        )
+        return cls.open(project_dir / "project.toml")
 
     @classmethod
     def open(cls, config_path: str | Path = "project.toml") -> Project:
@@ -30,6 +60,39 @@ class Project:
     @property
     def pipeline(self) -> PipelineBuilder:
         return PipelineBuilder(self.config, self.root, self.config_path)
+
+    def edit_config(self) -> Any:
+        """Display the optional notebook form for ``project.toml``."""
+        from gmxflow.notebook_config import edit_project_config
+
+        return edit_project_config(self)
+
+    def show_report(self) -> None:
+        """Display the generated report in a notebook."""
+        from gmxflow.notebook import show_report
+
+        show_report(self.root, self.config)
+
+    def show_execution(self, report: WorkflowExecutionReport) -> None:
+        """Display workflow step statuses, durations, and log paths."""
+        from gmxflow.notebook import show_execution
+
+        show_execution(report.results)
+
+    def clean(
+        self,
+        *,
+        remove_templates: bool = False,
+        all_work: bool = False,
+    ) -> CleanResult:
+        """Remove generated work files while preserving inputs and outputs."""
+        from gmxflow.workspace import clean_workspace
+
+        return clean_workspace(
+            project_root=self.root,
+            remove_templates=remove_templates,
+            all_work=all_work,
+        )
 
 
 PROJECT_DIRS = (
@@ -172,7 +235,7 @@ def _render_readme(config: GmxFlowConfig) -> str:
 
 Este projeto contém a configuração e a estrutura de diretórios para uma pipeline de dinâmica molecular com GROMACS.
 
-Para trabalhar no Jupyter, abra `project.ipynb` usando um kernel que tenha `gmxflow` e GROMACS instalados. `project.edit_config()` abre um formulário para revisar e salvar a configuração em `project.toml`. O notebook obtém as etapas configuradas com `project.steps()`, mostra a composição em ordem com o operador `|` e executa o resultado com `project.run_workflow(workflow)`; `project.show_execution(execution_report)` exibe status, duração e log de cada etapa. `project.show_report()` exibe resumo, tabelas nativas e gráficos Matplotlib interativos com toolbar; o HTML distribuível fica em `outputs/report.html`. Para remover artefatos intermediários, execute `project.clean()`: por padrão, preserva os templates `.mdp`, as entradas e os arquivos em `outputs/`. A API usada pelo notebook ainda é experimental.
+Para trabalhar no Jupyter, abra `project.ipynb` usando um kernel com `gmxflow` e GROMACS instalados. `project.edit_config()` abre o formulário de `project.toml`. Monte a sequência desejada com `project.pipeline` e execute com `workflow.run()`; `project.show_execution(report)` exibe o status e os logs. `project.show_report()` mostra o relatório no notebook, e a versão HTML para compartilhar fica em `outputs/report.html`. Para limpar artefatos intermediários, use `project.clean()`: por padrão, os templates `.mdp`, as entradas e `outputs/` são preservados.
 
 Para remover também os templates `.mdp`, use `project.clean(remove_templates=True)`. `project.clean(all_work=True)` remove todo o conteúdo de `work/` e recria sua estrutura; use essa opção apenas quando quiser descartar todos os artefatos de trabalho.
 

@@ -37,6 +37,16 @@ def test_domain_project_open_loads_config_and_resolves_root(tmp_path: Path) -> N
     assert project.root == tmp_path.resolve()
 
 
+def test_domain_project_create_returns_an_open_project_with_notebook(
+    tmp_path: Path,
+) -> None:
+    project = Project.create("created-domain", tmp_path, ligand_kind="none")
+
+    assert project.config_path == (tmp_path / "created-domain" / "project.toml")
+    assert (project.root / "project.ipynb").is_file()
+    assert project.config.input.ligand_kind == "none"
+
+
 def test_pipeline_chaining_is_lazy_ordered_and_immutable(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -84,6 +94,17 @@ def test_pipeline_prepare_validates_configured_receptor_as_external_input(
     assert str((tmp_path / "inputs/receptor.pdb").resolve()) in {
         artifact.key for artifact in steps[0].inputs
     }
+
+
+def test_pipeline_commands_builds_inspectable_process_plan(tmp_path: Path) -> None:
+    project = Project.open(create_project("command-plan", tmp_path) / "project.toml")
+
+    plan = project.pipeline.prepare().commands()
+
+    assert len(plan) == 1
+    assert plan[0]["step"] == "prepare"
+    assert "prepare-complex" in plan[0]["command"]
+    assert "argv:" in plan[0]["command"]
 
 
 def test_pipeline_requires_explicit_custom_external_input(tmp_path: Path) -> None:
@@ -190,6 +211,22 @@ def test_pipeline_run_requires_configured_force_field_before_workspace_setup(
     assert not (project.root / "work" / "logs" / "00_workspace.log").exists()
 
 
+def test_pipeline_run_creates_workspace_templates_before_checking_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.open(create_project("clean-workspace", tmp_path) / "project.toml")
+    monkeypatch.setattr(
+        "gmxflow.pipeline.WorkflowDeclaration._validate_gromacs_requirements",
+        lambda _: None,
+    )
+
+    with pytest.raises(FileNotFoundError, match="Arquivo de entrada não encontrado"):
+        project.pipeline.prepare().run()
+
+    assert (project.root / "work" / "box" / "ions.mdp").is_file()
+    assert (project.root / "work" / "logs" / "00_workspace.log").is_file()
+
+
 def test_custom_step_summaries_use_class_identity_without_instantiation(
     tmp_path: Path,
 ) -> None:
@@ -269,6 +306,32 @@ def test_pipeline_then_checks_constructor_and_materialized_step_contract(
         project.pipeline.then(Bad).validate()
 
 
+@pytest.mark.parametrize(
+    "notebook_path",
+    [
+        Path("examples/smoke_peptide_complex/project.ipynb"),
+        Path("examples/protein_ligand_complex/project.ipynb"),
+        Path("examples/lysozyme_in_water/project.ipynb"),
+    ],
+)
+def test_example_notebooks_use_the_public_project_pipeline(notebook_path: Path) -> None:
+    repository = Path(__file__).resolve().parents[1]
+    path = repository / notebook_path
+    notebook = json.loads(path.read_text(encoding="utf-8"))
+    code = "\n".join(
+        "".join(cell["source"])
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+    )
+
+    compile(code, str(path), "exec")
+    assert "from gmxflow.project import Project" in code
+    assert "project.pipeline.prepare()" in code
+    assert "workflow.run()" in code
+    assert "project.run_workflow" not in code
+    assert "project.steps()" not in code
+
+
 def test_render_md_template_uses_computed_production_steps() -> None:
     rendered = render_template("md.mdp.j2", default_config("template_test"))
 
@@ -296,36 +359,25 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
         if cell["cell_type"] == "code"
     )
     compile(notebook_code, str(notebook_path), "exec")
-    assert "GmxFlowProject.open('project.toml')" in notebook_code
+    assert 'Project.open("project.toml")' in notebook_code
     assert "project.edit_config()" in notebook_code
-    assert "project.validate()" in notebook_code
-    assert "steps = project.steps()" in notebook_code
-    assert 'steps["prepare"]' in notebook_code
-    assert 'steps["topology"]' in notebook_code
-    assert 'steps["ligand-topology"]' in notebook_code
-    assert 'steps["interaction-energy"]' in notebook_code
-    assert 'steps["sasa"]' in notebook_code
-    assert 'steps["plots"]' in notebook_code
-    assert " | " in notebook_code
+    assert "project.pipeline.prepare()" in notebook_code
+    assert "workflow.topology()" in notebook_code
+    assert "workflow.ligand_topology()" in notebook_code
+    assert "workflow.interaction_energy()" in notebook_code
+    assert "workflow.sasa()" in notebook_code
+    assert "workflow.plots().report()" in notebook_code
+    assert " | " not in notebook_code
     assert "project.workflow()" not in notebook_code
-    assert notebook_code.index('steps["prepare"]') < notebook_code.index('steps["box"]')
-    assert notebook_code.index('steps["box"]') < notebook_code.index('steps["solvate"]')
-    assert notebook_code.index('steps["solvate"]') < notebook_code.index(
-        'steps["production"]'
-    )
-    assert notebook_code.index('steps["production"]') < notebook_code.index(
-        'steps["analysis"]'
-    )
-    assert notebook_code.index('steps["analysis"]') < notebook_code.index(
-        'steps["thermodynamics"]'
-    )
-    assert notebook_code.index('steps["thermodynamics"]') < notebook_code.index(
-        'steps["plots"]'
-    )
-    assert notebook_code.index('steps["plots"]') < notebook_code.index(
-        'steps["report"]'
-    )
-    assert "execution_report = project.run_workflow(workflow)" in notebook_code
+    assert notebook_code.index(
+        "workflow = project.pipeline.prepare()"
+    ) < notebook_code.index(".box()")
+    assert notebook_code.index(".box()") < notebook_code.index(".solvate()")
+    assert notebook_code.index(".solvate()") < notebook_code.index(".production()")
+    assert notebook_code.index(".production()") < notebook_code.index(".analyze()")
+    assert notebook_code.index(".analyze()") < notebook_code.index(".thermodynamics()")
+    assert notebook_code.index(".thermodynamics()") < notebook_code.index(".plots()")
+    assert "execution_report = workflow.run()" in notebook_code
     assert "project.show_execution(execution_report)" in notebook_code
     assert "project.show_report()" in notebook_code
     assert all(not cell.get("outputs") for cell in notebook["cells"])
@@ -354,8 +406,8 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     assert "## Como usar" in readme_text
     assert "## Configuração" in readme_text
     assert "project.show_report()" in readme_text
-    assert "project.steps()" in readme_text
-    assert "project.run_workflow(workflow)" in readme_text
+    assert "project.pipeline" in readme_text
+    assert "workflow.run()" in readme_text
     assert "outputs/report.html" in readme_text
     assert "gmxflow prepare-complex --project project.toml" in readme_text
     assert "gmxflow run --project project.toml --until prepare" in readme_text

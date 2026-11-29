@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -35,15 +36,15 @@ from gmxflow.ligand import prepare_ligand as prepare_ligand_files
 from gmxflow.pipeline import (
     GromacsCommandStep,
     REAL_EXECUTION_STEPS,
-    Sequence as WorkflowSequence,
+    PipelineBuilder,
     Step,
 )
 from gmxflow.preparation import prepare_complex as prepare_complex_files
 from gmxflow.project import available_templates, create_project
 from gmxflow.report import generate_report
-from gmxflow.api import GmxFlowProject
 from gmxflow.small_molecule import assemble_small_molecule_complex
 from gmxflow.topology import reset_molecules_section
+from gmxflow.project import Project
 from gmxflow.workspace import clean_workspace, ensure_workspace, render_templates
 
 app = typer.Typer(
@@ -52,6 +53,35 @@ app = typer.Typer(
 forcefield_app = typer.Typer(help="Gerencia force fields externos do GROMACS.")
 app.add_typer(forcefield_app, name="forcefield")
 console = Console()
+
+_PIPELINE_APPENDERS: dict[str, Callable[[PipelineBuilder], PipelineBuilder]] = {
+    "prepare": PipelineBuilder.prepare,
+    "topology": PipelineBuilder.topology,
+    "ligand-topology": PipelineBuilder.ligand_topology,
+    "protein-topology": PipelineBuilder.protein_topology,
+    "assemble-complex": PipelineBuilder.assemble_complex,
+    "box": PipelineBuilder.box,
+    "solvate": PipelineBuilder.solvate,
+    "ions-grompp": PipelineBuilder.prepare_ions,
+    "ions": PipelineBuilder.add_ions,
+    "em-grompp": PipelineBuilder.prepare_energy_minimization,
+    "em": PipelineBuilder.energy_minimization,
+    "nvt-grompp": PipelineBuilder.prepare_nvt,
+    "nvt": PipelineBuilder.nvt_equilibration,
+    "npt-grompp": PipelineBuilder.prepare_npt,
+    "npt": PipelineBuilder.npt_equilibration,
+    "production-grompp": PipelineBuilder.prepare_production,
+    "production": PipelineBuilder.production,
+    "pbc-nojump": PipelineBuilder.remove_periodic_jumps,
+    "pbc-center": PipelineBuilder.center_trajectory,
+    "fit": PipelineBuilder.fit_trajectory,
+    "analysis": PipelineBuilder.analyze,
+    "thermodynamics": PipelineBuilder.thermodynamics,
+    "interaction-energy": PipelineBuilder.interaction_energy,
+    "sasa": PipelineBuilder.sasa,
+    "plots": PipelineBuilder.plots,
+    "report": PipelineBuilder.report,
+}
 
 
 @dataclass(frozen=True)
@@ -786,16 +816,17 @@ def run(
 ) -> None:
     """Executa a pipeline ou mostra o plano detalhado em modo dry-run."""
     config_path = config.expanduser().resolve()
-    project = GmxFlowProject.open(config_path)
+    project = Project.open(config_path)
     loaded = project.config
 
     try:
-        steps = project.steps(
-            from_step=from_step,
-            until=until,
+        workflow = _compose_cli_pipeline(project, from_step, until)
+        validated_steps = workflow.validate()
+        if any(not isinstance(step, GromacsCommandStep) for step in validated_steps):
+            raise TypeError("A CLI run aceita somente os Steps internos do projeto")
+        concrete_steps = tuple(
+            step for step in validated_steps if isinstance(step, GromacsCommandStep)
         )
-        concrete_steps = tuple(steps.values())
-        workflow = WorkflowSequence(*concrete_steps)
         if strict_inputs:
             required_inputs = [loaded.input.receptor_pdb]
             if loaded.input.ligand_kind != "none":
@@ -825,11 +856,7 @@ def run(
 
     if dry_run:
         try:
-            report = project.run_workflow(
-                workflow,
-                state_name="state.json",
-                dry_run=True,
-            )
+            report = workflow.run(dry_run=True, state_path=Path("work/state.json"))
         except (FileNotFoundError, RuntimeError, ValueError) as error:
             raise typer.BadParameter(str(error)) from error
         _print_workflow_dry_run(report, concrete_steps)
@@ -858,14 +885,73 @@ def run(
 
     try:
         console.print(f"Preparando workspace do projeto: [bold]{project.root}[/bold]")
-        project.run_workflow(
-            workflow,
-            state_name="state.json",
+        workflow.run(
+            state_path=Path("work/state.json"),
             on_step_start=print_step_start,
             on_step_done=print_step_done,
         )
     except (FileNotFoundError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
+
+
+def _compose_cli_pipeline(
+    project: Project,
+    from_step: str | None,
+    until: str | None,
+) -> PipelineBuilder:
+    """Compose the CLI's default sequence through the public builder methods."""
+    step_ids = ["prepare"]
+    if project.config.input.ligand_kind == "small_molecule":
+        step_ids.extend(["ligand-topology", "protein-topology", "assemble-complex"])
+    else:
+        step_ids.append("topology")
+    step_ids.extend(
+        [
+            "box",
+            "solvate",
+            "ions-grompp",
+            "ions",
+            "em-grompp",
+            "em",
+            "nvt-grompp",
+            "nvt",
+            "npt-grompp",
+            "npt",
+            "production-grompp",
+            "production",
+            "pbc-nojump",
+            "pbc-center",
+            "fit",
+            "analysis",
+            "thermodynamics",
+        ]
+    )
+    if project.config.analysis.interaction_energy:
+        step_ids.append("interaction-energy")
+    if project.config.analysis.sasa:
+        step_ids.append("sasa")
+    step_ids.extend(["plots", "report"])
+
+    try:
+        start = step_ids.index(from_step) if from_step is not None else 0
+        end = step_ids.index(until) + 1 if until is not None else len(step_ids)
+    except ValueError as error:
+        valid = ", ".join(step_ids)
+        missing = (
+            from_step if from_step is not None and from_step not in step_ids else until
+        )
+        raise ValueError(
+            f"Etapa desconhecida: {missing}. Etapas válidas: {valid}"
+        ) from error
+    if start >= end:
+        raise ValueError(
+            "--from-step deve apontar para uma etapa anterior ou igual a --until"
+        )
+
+    workflow = project.pipeline
+    for step_id in step_ids[start:end]:
+        workflow = _PIPELINE_APPENDERS[step_id](workflow)
+    return workflow
 
 
 def _print_workflow_dry_run(

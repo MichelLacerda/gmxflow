@@ -8,14 +8,17 @@ import stat
 import tempfile
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
 
 from gmxflow.config import GmxFlowConfig
 
 if TYPE_CHECKING:
-    from gmxflow.api import GmxFlowProject
+
+    class EditableProject(Protocol):
+        config_path: Path
+        config: GmxFlowConfig
 
 
 _SECTIONS: tuple[tuple[str, str, str], ...] = (
@@ -28,9 +31,17 @@ _SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("force_field", "Campo de força", "Defina o campo de força e o modelo de água."),
     ("box", "Caixa de simulação", "Parâmetros geométricos da caixa."),
     ("solvent", "Solvente e íons", "Composição do solvente e concentração de sal."),
-    ("simulation", "Parâmetros de simulação", "Temperatura, pressão e duração das etapas."),
+    (
+        "simulation",
+        "Parâmetros de simulação",
+        "Temperatura, pressão e duração das etapas.",
+    ),
     ("mdrun", "Recursos de execução", "Preferências de CPU e GPU para o GROMACS."),
-    ("pdb2gmx", "Termini da proteína", "Seleções de terminais encaminhadas ao pdb2gmx."),
+    (
+        "pdb2gmx",
+        "Termini da proteína",
+        "Seleções de terminais encaminhadas ao pdb2gmx.",
+    ),
     ("analysis", "Análises", "Grupos e análises selecionados para o sistema."),
     ("plots", "Gráficos", "Ajustes visuais das figuras geradas."),
 )
@@ -78,12 +89,20 @@ _OPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("Padrão (simulação configurada)", "standard"),
         ("Smoke (teste de integração; sem interpretação científica)", "smoke"),
     ),
-    "mdrun.engine": (("Automático", "auto"), ("GROMACS", "gmx"), ("GROMACS MPI", "gmx_mpi")),
-    "mdrun.gpu": (("Automático", "auto"), ("Desativada", "off"), ("Obrigatória", "force")),
+    "mdrun.engine": (
+        ("Automático", "auto"),
+        ("GROMACS", "gmx"),
+        ("GROMACS MPI", "gmx_mpi"),
+    ),
+    "mdrun.gpu": (
+        ("Automático", "auto"),
+        ("Desativada", "off"),
+        ("Obrigatória", "force"),
+    ),
 }
 
 
-def edit_project_config(project: GmxFlowProject) -> Any:
+def edit_project_config(project: EditableProject) -> Any:
     """Display a validated form that updates the project's TOML on request."""
     try:
         widgets = import_module("ipywidgets")
@@ -123,7 +142,9 @@ def edit_project_config(project: GmxFlowProject) -> Any:
             "O perfil smoke serve apenas para testar a integração do software.</p>"
         )
     )
-    save_button = widgets.Button(description="Validar e salvar project.toml", button_style="success")
+    save_button = widgets.Button(
+        description="Validar e salvar project.toml", button_style="success"
+    )
     output = widgets.Output()
 
     def save(_: Any) -> None:
@@ -169,7 +190,9 @@ def edit_project_config(project: GmxFlowProject) -> Any:
 
 
 def _make_control(widgets: Any, key: str, value: Any) -> Any:
-    label = _LABELS.get(key, key.rsplit(".", maxsplit=1)[-1].replace("_", " ").capitalize())
+    label = _LABELS.get(
+        key, key.rsplit(".", maxsplit=1)[-1].replace("_", " ").capitalize()
+    )
     tooltip = label
     if key in _OPTIONS:
         return widgets.Dropdown(
@@ -181,7 +204,9 @@ def _make_control(widgets: Any, key: str, value: Any) -> Any:
             tooltip=tooltip,
         )
     if isinstance(value, bool):
-        return widgets.Checkbox(value=value, description=label, indent=False, tooltip=tooltip)
+        return widgets.Checkbox(
+            value=value, description=label, indent=False, tooltip=tooltip
+        )
     if isinstance(value, int):
         return widgets.IntText(
             value=value,
@@ -215,7 +240,9 @@ def _make_control(widgets: Any, key: str, value: Any) -> Any:
 
 def _read_control(control: Any) -> Any:
     value = control.value
-    if isinstance(value, str) and control.description.endswith("(separados por vírgula)"):
+    if isinstance(value, str) and control.description.endswith(
+        "(separados por vírgula)"
+    ):
         return [item.strip() for item in value.split(",") if item.strip()]
     return value
 

@@ -6,16 +6,16 @@ from types import ModuleType
 from typing import Any
 
 from gmxflow import notebook_config
-from gmxflow.api import GmxFlowProject
 from gmxflow.config import GmxFlowConfig, default_config, to_toml
+from gmxflow.project import Project
 
 
-def _project(tmp_path: Path) -> GmxFlowProject:
+def _project(tmp_path: Path) -> Project:
     project_dir = tmp_path / "form_project"
     project_dir.mkdir()
     config_path = project_dir / "project.toml"
     config_path.write_text(to_toml(default_config("form_project")), encoding="utf-8")
-    return GmxFlowProject.open(config_path)
+    return Project.open(config_path)
 
 
 def _config_with_description(config: GmxFlowConfig, description: str) -> GmxFlowConfig:
@@ -29,9 +29,9 @@ def test_edit_config_form_saves_validated_values_and_preserves_toml(
 ) -> None:
     project = _project(tmp_path)
     original = project.config_path.read_text(encoding="utf-8")
-    original += "\n# User note that should survive the form.\n[custom]\nkeep = \"yes\"\n"
+    original += '\n# User note that should survive the form.\n[custom]\nkeep = "yes"\n'
     project.config_path.write_text(original, encoding="utf-8")
-    project = GmxFlowProject.open(project.config_path)
+    project = Project.open(project.config_path)
     displayed: list[Any] = []
 
     class FakeMarkdown:
@@ -66,7 +66,9 @@ def test_edit_config_form_saves_validated_values_and_preserves_toml(
     assert 'description = "Configuração atualizada pelo formulário"' in saved
     assert "# User note that should survive the form." in saved
     assert '[custom]\nkeep = "yes"' in saved
-    assert project.config.project.description == "Configuração atualizada pelo formulário"
+    assert (
+        project.config.project.description == "Configuração atualizada pelo formulário"
+    )
     assert displayed
     assert "validada e salva" in displayed[-1].text
 
@@ -101,7 +103,7 @@ def test_write_config_updates_keeps_existing_comments_and_custom_keys(
         b'description = "Simula\xc3\xa7\xc3\xa3o de din\xc3\xa2mica molecular com GROMACS"',
         b'description = "Simula\xc3\xa7\xc3\xa3o de din\xc3\xa2mica molecular com GROMACS" # inline note',
     )
-    original += b"\n# User note.\n[custom]\nkey = \"retained\"\n"
+    original += b'\n# User note.\n[custom]\nkey = "retained"\n'
     project.config_path.write_bytes(original)
     config = _config_with_description(project.config, "Saved from form")
 
