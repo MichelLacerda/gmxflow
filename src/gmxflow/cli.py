@@ -527,6 +527,10 @@ def prepare_ligand(
             help="Diretório .ff CHARMM usado pelo conversor CGenFF.",
         ),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Converte .mol2 + .str CGenFF para topologia GROMACS do ligante."""
     loaded = _load_config(config)
@@ -537,6 +541,7 @@ def prepare_ligand(
             loaded,
             project_root=config_path.parent,
             force_field_dir=force_field_dir,
+            force=force,
         )
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
@@ -560,6 +565,10 @@ def assemble_complex(
         Path,
         typer.Option("--topology-output", help="Arquivo de topologia para o complexo."),
     ] = Path("work/topo/topol_complex.top"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Monta complexo .gro e topologia para ligante pequeno."""
     loaded = _load_config(config)
@@ -570,6 +579,7 @@ def assemble_complex(
             loaded,
             project_root=config_path.parent,
             topology_output=topology_output,
+            force=force,
         )
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error

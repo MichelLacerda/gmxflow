@@ -664,7 +664,7 @@ def test_cli_prepare_ligand_prints_generated_files(tmp_path: Path, monkeypatch) 
         encoding="utf-8",
     )
 
-    def fake_prepare_ligand_files(loaded, project_root, force_field_dir):
+    def fake_prepare_ligand_files(loaded, project_root, force_field_dir, force):
         return SimpleNamespace(
             resname=loaded.input.ligand_resname,
             itp_path=project_root / "work" / "ligand" / "jz4.itp",

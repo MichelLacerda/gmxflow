@@ -21,6 +21,7 @@ def assemble_small_molecule_complex(
     config: GmxFlowConfig,
     project_root: Path,
     topology_output: Path | None = None,
+    force: bool = False,
 ) -> SmallMoleculeComplexResult:
     project_root = project_root.expanduser().resolve()
     topo = project_root / "work" / "topo"
@@ -44,6 +45,15 @@ def assemble_small_molecule_complex(
             raise FileNotFoundError(f"Arquivo necessário não encontrado: {path}")
     if topol_top == source_topology.resolve():
         raise ValueError("A topologia do complexo deve ser diferente de topol.top.")
+    existing_outputs = [
+        path for path in (complex_gro, topol_top, marker) if path.exists()
+    ]
+    if existing_outputs and not force:
+        formatted = "\n".join(f"- {path}" for path in existing_outputs)
+        raise FileExistsError(
+            "Arquivos do complexo já existem; nada foi sobrescrito.\n"
+            f"{formatted}\nUse --force para regenerá-los."
+        )
 
     protein = _read_gro(protein_gro)
     ligand_lines = _ligand_pdb_to_gro_lines(

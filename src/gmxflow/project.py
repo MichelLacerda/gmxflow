@@ -353,6 +353,7 @@ gmxflow prepare-ligand --project project.toml
 ```
 
 Esse comando gera `work/ligand/<ligand_resname>.itp`, `.prm`, `.top` e `_ini.pdb`. Ele não acessa CGenFF/ParamChem/SilcsBio; esses arquivos externos devem ser obtidos antes e configurados em `input.ligand_mol2` e `input.ligand_str`.
+Saídas existentes são preservadas; use `--force` para regenerá-las.
 
 Para gerar `input.ligand_mol2` a partir de uma estrutura de molécula pequena, instale o Open Babel no Ubuntu/Debian:
 

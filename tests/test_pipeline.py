@@ -435,6 +435,7 @@ def test_small_molecule_pipeline_adds_ligand_topology_step(tmp_path: Path) -> No
         "prepare-ligand",
         "--project",
         str(config_path.resolve()),
+        "--force",
     ]
     assert ligand_topology.inputs == [
         project_root / "inputs" / "jz4.mol2",
@@ -481,6 +482,7 @@ def test_small_molecule_pipeline_adds_ligand_topology_step(tmp_path: Path) -> No
         str(config_path.resolve()),
         "--topology-output",
         str(project_root / "work" / "topo" / "topol_complex.top"),
+        "--force",
     ]
     assert assemble_complex.inputs == [
         project_root / "work" / "topo" / "protein.gro",

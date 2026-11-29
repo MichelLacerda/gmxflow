@@ -279,6 +279,9 @@ Preparar apenas ligante:
 gmxflow prepare-ligand --project project.toml
 ```
 
+O comando não sobrescreve arquivos de saída existentes; use `--force` quando
+quiser regenerar a topologia do ligante.
+
 Rodar até montagem do complexo:
 
 ```sh

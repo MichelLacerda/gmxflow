@@ -259,6 +259,8 @@ gmxflow prepare-ligand --project example/project.toml --force-field-dir /caminho
 ```
 
 Esse comando usa o conversor `cgenff_charmm2gmx.py` vendorizado em `src/gmxflow/vendor/` para converter arquivos já gerados externamente pelo CGenFF/ParamChem/SilcsBio.
+Se os arquivos de saída já existirem, o comando preserva-os e falha com uma mensagem
+indicando `--force` para regenerá-los.
 
 Para obter o `.mol2` de uma molécula pequena a partir de um arquivo estrutural, instale o Open Babel no Ubuntu/Debian:
 

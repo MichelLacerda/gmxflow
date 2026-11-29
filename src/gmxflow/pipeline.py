@@ -219,6 +219,7 @@ class LigandTopologyStep(GromacsCommandStep):
                 "prepare-ligand",
                 "--project",
                 str(config_path.expanduser().resolve()),
+                "--force",
             ),
             workdir=ligand_dir,
             input_paths=(
@@ -352,6 +353,7 @@ class AssembleComplexStep(GromacsCommandStep):
                 str(config_path.expanduser().resolve()),
                 "--topology-output",
                 str(topo / "topol_complex.top"),
+                "--force",
             ),
             workdir=topo,
             input_paths=(

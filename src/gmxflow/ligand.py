@@ -30,10 +30,10 @@ def prepare_ligand(
     config: GmxFlowConfig,
     project_root: Path,
     force_field_dir: Path | None = None,
+    force: bool = False,
 ) -> LigandPreparationResult:
     project_root = project_root.expanduser().resolve()
     workdir = project_root / "work" / "ligand"
-    workdir.mkdir(parents=True, exist_ok=True)
 
     mol2_path = _required_project_file(
         config.input.ligand_mol2,
@@ -64,6 +64,20 @@ def prepare_ligand(
     resname = config.input.ligand_resname.strip()
     if not resname:
         raise ValueError("input.ligand_resname deve ser informado para ligante pequeno.")
+    prefix = resname.lower()
+    expected_outputs = (
+        workdir / f"{prefix}.itp",
+        workdir / f"{prefix}.prm",
+        workdir / f"{prefix}.top",
+        workdir / f"{prefix}_ini.pdb",
+    )
+    existing_outputs = [path for path in expected_outputs if path.exists()]
+    if existing_outputs and not force:
+        formatted = "\n".join(f"- {path}" for path in existing_outputs)
+        raise FileExistsError(
+            "Arquivos de topologia do ligante já existem; nada foi sobrescrito.\n"
+            f"{formatted}\nUse --force para regenerá-los."
+        )
     validation_warnings = _validate_ligand_inputs(
         mol2_path=mol2_path,
         str_path=str_path,
@@ -81,6 +95,7 @@ def prepare_ligand(
         str(str_path),
         str(ff_dir),
     ]
+    workdir.mkdir(parents=True, exist_ok=True)
     completed = subprocess.run(
         command,
         cwd=workdir,
@@ -89,7 +104,6 @@ def prepare_ligand(
         check=False,
     )
 
-    prefix = resname.lower()
     result = LigandPreparationResult(
         resname=resname,
         command=command,
