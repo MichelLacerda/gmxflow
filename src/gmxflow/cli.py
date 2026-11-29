@@ -185,11 +185,17 @@ def startproject(
     ] = Path("."),
     receptor: Annotated[
         str | None,
-        typer.Option("--receptor", help="Caminho inicial do PDB do receptor."),
+        typer.Option(
+            "--receptor",
+            help="PDB do receptor, relativo à raiz do projeto ou em caminho absoluto.",
+        ),
     ] = None,
     ligand: Annotated[
         str | None,
-        typer.Option("--ligand", help="Caminho inicial do PDB do ligante."),
+        typer.Option(
+            "--ligand",
+            help="PDB do ligante, relativo à raiz do projeto ou em caminho absoluto.",
+        ),
     ] = None,
     ligand_kind: Annotated[
         str,
@@ -598,21 +604,18 @@ def solvate_system(
     source_topology = _resolve_project_path(str(topology_input), project_root)
     output_topology = _resolve_project_path(str(topology_output), project_root)
 
-    if not source_topology.is_file():
-        raise typer.BadParameter(f"Topologia não encontrada: {source_topology}")
-    if output_topology.resolve() == source_topology.resolve():
-        raise typer.BadParameter("A topologia de saída deve ser diferente da original.")
-
-    output_topology.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source_topology, output_topology)
-    reset_molecules_section(
-        output_topology,
-        remove_molecules={
-            "SOL",
-            loaded.solvent.positive_ion,
-            loaded.solvent.negative_ion,
-        },
-    )
+    _copy_topology_for_cli(source_topology, output_topology)
+    try:
+        reset_molecules_section(
+            output_topology,
+            remove_molecules={
+                "SOL",
+                loaded.solvent.positive_ion,
+                loaded.solvent.negative_ion,
+            },
+        )
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(f"Não foi possível preparar a topologia: {error}") from error
     command = [
         gmx_executable(loaded),
         "solvate",
@@ -655,13 +658,7 @@ def genion_system(
     project_root = config_path.parent
     source_topology = _resolve_project_path(str(topology_input), project_root)
     output_topology = _resolve_project_path(str(topology_output), project_root)
-    if not source_topology.is_file():
-        raise typer.BadParameter(f"Topologia não encontrada: {source_topology}")
-    if output_topology.resolve() == source_topology.resolve():
-        raise typer.BadParameter("A topologia de saída deve ser diferente da entrada.")
-
-    output_topology.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source_topology, output_topology)
+    _copy_topology_for_cli(source_topology, output_topology)
     command = [
         gmx_executable(loaded),
         "genion",
@@ -1011,6 +1008,23 @@ def _resolve_project_path(value: str | Path, project_root: Path) -> Path:
     if path.is_absolute():
         return path
     return project_root / path
+
+
+def _copy_topology_for_cli(source: Path, destination: Path) -> None:
+    """Copy an input topology to a distinct output path with CLI-friendly errors."""
+    if not source.is_file():
+        raise typer.BadParameter(f"Topologia de entrada não encontrada: {source}")
+    if destination.resolve() == source.resolve():
+        raise typer.BadParameter(
+            "A topologia de saída deve ser diferente da topologia de entrada."
+        )
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+    except OSError as error:
+        raise typer.BadParameter(
+            f"Não foi possível copiar a topologia para {destination}: {error}"
+        ) from error
 
 
 def _read_pdb_residues(path: Path) -> list[ResidueInfo]:

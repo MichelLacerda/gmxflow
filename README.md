@@ -165,6 +165,10 @@ gmxflow startproject example \
   --ligand inputs/ligante_ph82.pdb
 ```
 
+Esses caminhos são gravados no `project.toml`: caminhos relativos são resolvidos
+a partir da raiz do projeto, e caminhos absolutos continuam absolutos. Os arquivos
+de entrada não são copiados automaticamente para o novo projeto.
+
 Também é possível criar o projeto já com presets de fluxo:
 
 ```sh
