@@ -175,7 +175,13 @@ def edit_project_config(project: EditableProject) -> Any:
                         f"Configuração validada e salva em `{project.config_path}`."
                     )
                 )
-            except (OSError, RuntimeError, ValidationError, ValueError) as error:
+            except (
+                KeyError,
+                OSError,
+                RuntimeError,
+                ValidationError,
+                ValueError,
+            ) as error:
                 display_module = import_module("IPython.display")
                 display_module.display(
                     display_module.Markdown(
@@ -265,6 +271,8 @@ def _write_config_updates(
     document = tomlkit.parse(current_content.decode("utf-8"))
     normalized = config.model_dump(mode="python")
     for section, values in updates.items():
+        if section not in document:
+            document.add(section, tomlkit.table())
         table = document[section]
         for field_name in values:
             table[field_name] = normalized[section][field_name]

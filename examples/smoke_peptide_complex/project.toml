@@ -7,6 +7,10 @@ receptor_pdb = "inputs/receptor.pdb"
 ligand_pdb = "inputs/ligand.pdb"
 ligand_kind = "peptide"
 ph = 7.4
+remove_resnames = []
+ligand_mol2 = ""
+ligand_str = ""
+ligand_resname = "LIG"
 
 [force_field]
 name = "amber99sb-ildn"
@@ -25,12 +29,12 @@ neutralize = true
 
 [simulation]
 profile = "standard"
-temperature_k = 300
+temperature_k = 300.0
 pressure_bar = 1.0
 dt_ps = 0.002
-production_ns = 100
-nvt_ps = 1
-npt_ps = 1
+production_ns = 500
+nvt_ps = 1.0
+npt_ps = 1.0
 
 [mdrun]
 engine = "auto"
@@ -45,3 +49,18 @@ fit_group = "Backbone"
 center_group = "Protein"
 output_group = "System"
 contact_cutoff_nm = 0.4
+interaction_energy = false
+sasa = false
+catalytic_residues = ""
+catalytic_distance_cutoff_nm = 0.4
+
+[pdb2gmx]
+terminal_selections = []
+
+[plots]
+receptor_color = "#1f77b4"
+ligand_color = "#C2185B"
+band_window = 25
+band_std = 2.0
+raw_alpha = 0.18
+band_alpha = 0.22

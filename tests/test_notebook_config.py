@@ -28,7 +28,10 @@ def test_edit_config_form_saves_validated_values_and_preserves_toml(
     tmp_path: Path, monkeypatch
 ) -> None:
     project = _project(tmp_path)
-    original = project.config_path.read_text(encoding="utf-8")
+    tomlkit = import_module("tomlkit")
+    document = tomlkit.parse(project.config_path.read_text(encoding="utf-8"))
+    del document["pdb2gmx"]
+    original = tomlkit.dumps(document)
     original += '\n# User note that should survive the form.\n[custom]\nkeep = "yes"\n'
     project.config_path.write_text(original, encoding="utf-8")
     project = Project.open(project.config_path)
@@ -66,6 +69,8 @@ def test_edit_config_form_saves_validated_values_and_preserves_toml(
     assert 'description = "Configuração atualizada pelo formulário"' in saved
     assert "# User note that should survive the form." in saved
     assert '[custom]\nkeep = "yes"' in saved
+    assert "[pdb2gmx]" in saved
+    assert "terminal_selections = []" in saved
     assert (
         project.config.project.description == "Configuração atualizada pelo formulário"
     )
