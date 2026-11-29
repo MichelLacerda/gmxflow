@@ -141,13 +141,21 @@ def render_templates(
     force: bool = False,
 ) -> list[RenderedTemplate]:
     work_root = project_root / "work"
-    rendered: list[RenderedTemplate] = []
+    targets = [
+        (template_name, work_root / relative_output)
+        for template_name, relative_output in TEMPLATE_TARGETS.items()
+    ]
+    existing = [output_path for _, output_path in targets if output_path.exists()]
+    if existing and not force:
+        paths = "\n".join(f"- {path}" for path in existing)
+        raise FileExistsError(
+            "Templates já renderizados; nenhum arquivo foi alterado.\n"
+            f"{paths}\nUse --force para regenerá-los."
+        )
 
-    for template_name, relative_output in TEMPLATE_TARGETS.items():
-        output_path = work_root / relative_output
+    rendered: list[RenderedTemplate] = []
+    for template_name, output_path in targets:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        if output_path.exists() and not force:
-            raise FileExistsError(f"O arquivo já existe: {output_path}")
         output_path.write_text(render_template(template_name, config), encoding="utf-8")
         rendered.append(
             RenderedTemplate(template_name=template_name, output_path=output_path)
