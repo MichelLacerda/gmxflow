@@ -272,7 +272,7 @@ def test_cli_run_dry_run_prints_pipeline_without_executing(tmp_path: Path) -> No
     assert "gmxflow prepare-complex" in result.output
     assert "gmx pdb2gmx" in result.output
     assert "gmx mdrun" in result.output
-    assert "depende de: prepare" in result.output
+    assert "depende de:" not in result.output
     assert not (config_path.parent / "work" / "state.json").exists()
     assert not (config_path.parent / "work" / "logs" / "01_prepare.log").exists()
 

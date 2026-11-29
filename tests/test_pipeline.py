@@ -12,7 +12,6 @@ from gmxflow.pipeline import (
     AssembleComplexStep,
     Artifact,
     BuildTopologyStep,
-    ComposableStep,
     CreateBoxStep,
     GromacsCommandStep,
     CenterTrajectoryStep,
@@ -21,7 +20,6 @@ from gmxflow.pipeline import (
     InteractionEnergyStep,
     LigandTopologyStep,
     NptEquilibrationStep,
-    Parallel,
     PlotAnalysisStep,
     PrepareIonsStep,
     PrepareEnergyMinimizationStep,
@@ -33,24 +31,21 @@ from gmxflow.pipeline import (
     ProductionStep,
     ReportStep,
     RemovePeriodicJumpsStep,
-    Sequence,
     SolvateSystemStep,
     SasaStep,
     ThermodynamicsStep,
     NvtEquilibrationStep,
-    WorkflowGraph,
-    Workflow,
-    build_workflow,
+    WorkflowPlan,
 )
+from gmxflow.project import Project
 
 
 @dataclass(frozen=True)
-class _GraphStep(ComposableStep):
+class _Step:
     id: str
     name: str
     inputs: tuple[Artifact, ...] = ()
     outputs: tuple[Artifact, ...] = ()
-    parallel: bool = True
     version: str = "1"
     state: Mapping[str, object] = field(default_factory=dict)
 
@@ -79,7 +74,7 @@ def _step_views(
     config_dir: Path,
     config_path: Path | None = None,
 ) -> list[_CommandStepView]:
-    workflow = build_workflow(config, config_dir, config_path=config_path)
+    steps = _pipeline_steps(config, config_dir, config_path)
     return [
         _CommandStepView(
             name=step.id,
@@ -92,22 +87,60 @@ def _step_views(
             env=dict(step.env),
             state=dict(step.state),
         )
-        for step in workflow.items
+        for step in steps
         if isinstance(step, GromacsCommandStep)
     ]
 
 
-def test_project_workflow_contains_ordered_concrete_steps(tmp_path: Path) -> None:
-    workflow = build_workflow(default_config("order_test"), config_dir=tmp_path)
+def _pipeline_steps(
+    config: GmxFlowConfig,
+    project_root: Path,
+    config_path: Path | None = None,
+):
+    resolved_config = config_path or project_root / "project.toml"
+    project = Project(config_path=resolved_config, config=config)
+    workflow = project.pipeline.prepare()
+    if config.input.ligand_kind == "small_molecule":
+        workflow = workflow.ligand_topology().protein_topology().assemble_complex()
+    else:
+        workflow = workflow.topology()
+    workflow = (
+        workflow.box()
+        .solvate()
+        .prepare_ions()
+        .add_ions()
+        .prepare_energy_minimization()
+        .energy_minimization()
+        .prepare_nvt()
+        .nvt_equilibration()
+        .prepare_npt()
+        .npt_equilibration()
+        .prepare_production()
+        .production()
+        .remove_periodic_jumps()
+        .center_trajectory()
+        .fit_trajectory()
+        .analyze()
+        .thermodynamics()
+    )
+    if config.analysis.interaction_energy:
+        workflow = workflow.interaction_energy()
+    if config.analysis.sasa:
+        workflow = workflow.sasa()
+    return workflow.plots().report().validate()
 
-    assert [step.id for step in workflow.items[:5]] == [
+
+def test_pipeline_builder_exposes_explicit_ordered_steps(tmp_path: Path) -> None:
+    steps = _pipeline_steps(default_config("order_test"), tmp_path)
+
+    assert [step.id for step in steps[:5]] == [
         "prepare",
         "topology",
         "box",
         "solvate",
         "ions-grompp",
     ]
-    assert workflow.items[-1].id == "report"
+    assert steps[-1].id == "report"
 
 
 @pytest.mark.parametrize("ligand_kind", ["none", "peptide", "small_molecule"])
@@ -122,189 +155,81 @@ def test_project_workflow_contains_concrete_steps_for_each_ligand_kind(
         config.input.ligand_mol2 = "inputs/ligand.mol2"
         config.input.ligand_str = "inputs/ligand.str"
 
-    workflow = build_workflow(config, config_dir=tmp_path)
-    concrete_steps = [
-        step for step in workflow.items if isinstance(step, GromacsCommandStep)
-    ]
+    concrete_steps = _pipeline_steps(config, tmp_path)
 
-    assert len(concrete_steps) == len(workflow.items)
+    assert all(isinstance(step, GromacsCommandStep) for step in concrete_steps)
     assert concrete_steps[0].id == "prepare"
     assert concrete_steps[-1].id == "report"
 
 
-def test_build_workflow_selects_concrete_steps_by_id(tmp_path: Path) -> None:
-    workflow = build_workflow(
-        default_config("selected_concrete_steps"),
-        config_dir=tmp_path,
-        from_step="box",
-        until="solvate",
-    )
-
-    assert [step.id for step in workflow.items] == ["box", "solvate"]
-
-
-def test_build_workflow_rejects_unknown_concrete_step_id(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="Etapa desconhecida: missing"):
-        build_workflow(
-            default_config("unknown_concrete_step"),
-            config_dir=tmp_path,
-            until="missing",
-        )
-
-
-def test_workflow_graph_builds_sequence_dependencies_from_artifacts() -> None:
+def test_workflow_plan_preserves_step_order_and_artifact_producers() -> None:
     source = Artifact("structure", "pdb")
     prepared = Artifact("prepared-structure", "pdb")
     topology = Artifact("topology", "top")
-    workflow = Sequence(
-        _GraphStep("prepare", "Prepare", (source,), (prepared,)),
-        _GraphStep("topology", "Topology", (prepared,), (topology,)),
+    plan = WorkflowPlan.from_steps(
+        (
+            _Step("prepare", "Prepare", (source,), (prepared,)),
+            _Step("topology", "Topology", (prepared,), (topology,)),
+        ),
+        project_inputs=(source,),
     )
 
-    graph = WorkflowGraph.from_workflow(workflow, project_inputs=(source,))
-
-    assert graph.dependencies == {
-        "prepare": frozenset(),
-        "topology": frozenset({"prepare"}),
-    }
-    assert graph.producers == {
+    assert plan.order == ("prepare", "topology")
+    assert plan.producers == {
         "structure": None,
         "prepared-structure": "prepare",
         "topology": "topology",
     }
-    assert graph.topological_order == ("prepare", "topology")
-
-
-def test_workflow_is_immutable_and_info_is_structured() -> None:
-    source = Artifact("source.pdb", "pdb")
-    result = Artifact("result.gro", "gro")
-    workflow = Workflow(
-        Sequence(
-            _GraphStep("prepare", "Prepare", (source,), (result,)),
-            _GraphStep("analyze", "Analyze", (result,), ()),
-        )
-    )
-
-    assert workflow.info() == {
-        "steps": [
-            {
-                "id": "prepare",
-                "name": "Prepare",
-                "inputs": ["source.pdb"],
-                "outputs": ["result.gro"],
-            },
-            {
-                "id": "analyze",
-                "name": "Analyze",
-                "inputs": ["result.gro"],
-                "outputs": [],
-            },
-        ]
-    }
-    with pytest.raises(AttributeError):
-        workflow.steps = ()
-
-
-def test_workflow_rejects_parallel_items() -> None:
-    with pytest.raises(TypeError, match="não aceita Parallel"):
-        Workflow(Parallel(_GraphStep("left", "Left"), _GraphStep("right", "Right")))
-
-
-def test_workflow_graph_parallel_branches_join_before_following_step() -> None:
-    trajectory = Artifact("trajectory", "xtc")
-    rmsd = Artifact("rmsd", "xvg")
-    dssp = Artifact("dssp", "dat")
-    report = Artifact("analysis-report", "json")
-    workflow = _GraphStep(
-        "production", "Production", outputs=(trajectory,), parallel=False
-    ) | Parallel(
-        _GraphStep("rmsd", "RMSD", inputs=(trajectory,), outputs=(rmsd,)),
-        _GraphStep("dssp", "DSSP", inputs=(trajectory,), outputs=(dssp,)),
-    )
-    workflow |= _GraphStep(
-        "collect",
-        "Collect",
-        inputs=(rmsd, dssp),
-        outputs=(report,),
-        parallel=False,
-    )
-
-    graph = WorkflowGraph.from_workflow(workflow)
-
-    assert graph.dependencies["rmsd"] == frozenset({"production"})
-    assert graph.dependencies["dssp"] == frozenset({"production"})
-    assert graph.dependencies["collect"] == frozenset({"rmsd", "dssp"})
-    assert graph.parallel_groups == ((frozenset({"rmsd"}), frozenset({"dssp"})),)
 
 
 @pytest.mark.parametrize(
     ("workflow", "project_inputs", "message"),
     [
         (
-            _GraphStep("consumer", "Consumer", inputs=(Artifact("missing", "xvg"),)),
+            (_Step("consumer", "Consumer", inputs=(Artifact("missing", "xvg"),)),),
             (),
             "sem origem",
         ),
         (
-            Sequence(
-                _GraphStep("a", "A", outputs=(Artifact("same", "xvg"),)),
-                _GraphStep("b", "B", outputs=(Artifact("same", "xvg"),)),
+            (
+                _Step("a", "A", outputs=(Artifact("same", "xvg"),)),
+                _Step("b", "B", outputs=(Artifact("same", "xvg"),)),
             ),
             (),
             "mais de uma origem",
         ),
         (
-            _GraphStep("consumer", "Consumer", inputs=(Artifact("source", "gro"),)),
+            (_Step("consumer", "Consumer", inputs=(Artifact("source", "gro"),)),),
             (Artifact("source", "pdb"),),
             "Tipo incompatível",
         ),
         (
-            Sequence(
-                _GraphStep("consumer", "Consumer", inputs=(Artifact("later", "xvg"),)),
-                _GraphStep("producer", "Producer", outputs=(Artifact("later", "xvg"),)),
+            (
+                _Step("consumer", "Consumer", inputs=(Artifact("later", "xvg"),)),
+                _Step("producer", "Producer", outputs=(Artifact("later", "xvg"),)),
             ),
             (),
-            "cíclica",
+            "etapa posterior",
         ),
     ],
 )
-def test_workflow_graph_rejects_invalid_artifact_dependencies(
+def test_workflow_plan_rejects_invalid_artifact_contracts(
     workflow, project_inputs: tuple[Artifact, ...], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        WorkflowGraph.from_workflow(workflow, project_inputs=project_inputs)
+        WorkflowPlan.from_steps(workflow, project_inputs=project_inputs)
 
 
-def test_workflow_graph_rejects_duplicate_ids_and_project_input_conflicts() -> None:
+def test_workflow_plan_rejects_duplicate_ids_and_project_input_conflicts() -> None:
     with pytest.raises(ValueError, match="ID de etapa duplicado"):
-        WorkflowGraph.from_workflow(
-            Sequence(_GraphStep("same", "First"), _GraphStep("same", "Second"))
-        )
+        WorkflowPlan.from_steps((_Step("same", "First"), _Step("same", "Second")))
 
     artifact = Artifact("provided", "pdb")
     with pytest.raises(ValueError, match="mais de uma origem"):
-        WorkflowGraph.from_workflow(
-            _GraphStep("producer", "Producer", outputs=(artifact,)),
+        WorkflowPlan.from_steps(
+            (_Step("producer", "Producer", outputs=(artifact,)),),
             project_inputs=(artifact,),
         )
-
-
-def test_workflow_graph_rejects_dependent_parallel_branches() -> None:
-    intermediate = Artifact("intermediate", "xvg")
-    workflow = Parallel(
-        _GraphStep("first", "First", outputs=(intermediate,)),
-        _GraphStep("second", "Second", inputs=(intermediate,)),
-    )
-
-    with pytest.raises(ValueError, match="dependência entre si"):
-        WorkflowGraph.from_workflow(workflow)
-
-
-def test_workflow_graph_rejects_non_parallel_eligible_step() -> None:
-    workflow = Parallel(_GraphStep("serial", "Serial", parallel=False))
-
-    with pytest.raises(ValueError, match="não elegíveis para Parallel"):
-        WorkflowGraph.from_workflow(workflow)
 
 
 def test_topology_command_uses_force_field_and_water(tmp_path: Path) -> None:
@@ -334,10 +259,8 @@ def test_protein_topology_workflow_uses_concrete_step(
 ) -> None:
     config = default_config("concrete_topology")
     config.input.ligand_kind = ligand_kind
-    workflow = build_workflow(config, config_dir=tmp_path)
-    topology = next(
-        step for step in workflow.items if isinstance(step, BuildTopologyStep)
-    )
+    steps = _pipeline_steps(config, tmp_path)
+    topology = next(step for step in steps if isinstance(step, BuildTopologyStep))
     assert isinstance(topology, BuildTopologyStep)
     expected_chains = ("A",) if ligand_kind == "none" else ("A", "B")
     assert [path.name for path in topology.output_paths[2:]] == [
@@ -588,10 +511,9 @@ def test_small_molecule_workflow_composes_concrete_steps(
     config.input.ligand_str = "inputs/ligand.str"
     config.input.ligand_resname = "LIG"
 
-    workflow = build_workflow(config, config_dir=tmp_path)
+    workflow_steps = _pipeline_steps(config, tmp_path)
 
-    assert isinstance(workflow, Sequence)
-    assert [type(step) for step in workflow.items] == [
+    assert [type(step) for step in workflow_steps] == [
         PrepareComplexStep,
         LigandTopologyStep,
         ProteinTopologyStep,
@@ -616,10 +538,7 @@ def test_small_molecule_workflow_composes_concrete_steps(
         PlotAnalysisStep,
         ReportStep,
     ]
-    workflow_steps = [
-        step for step in workflow.items if isinstance(step, GromacsCommandStep)
-    ]
-    assert len(workflow_steps) == len(workflow.items)
+    assert all(isinstance(step, GromacsCommandStep) for step in workflow_steps)
     assert [step.id for step in workflow_steps] == [
         "prepare",
         "ligand-topology",
@@ -652,9 +571,9 @@ def test_optional_analysis_steps_are_concrete_when_enabled(tmp_path: Path) -> No
     config.analysis.interaction_energy = True
     config.analysis.sasa = True
 
-    workflow = build_workflow(config, config_dir=tmp_path)
+    steps = _pipeline_steps(config, tmp_path)
     steps_by_id = {
-        step.id: step for step in workflow.items if isinstance(step, GromacsCommandStep)
+        step.id: step for step in steps if isinstance(step, GromacsCommandStep)
     }
 
     assert isinstance(steps_by_id["interaction-energy"], InteractionEnergyStep)
@@ -835,9 +754,7 @@ def test_npt_mdrun_outputs_restartable_artifacts(tmp_path: Path) -> None:
 
 
 def test_production_grompp_uses_topology_from_topo_directory(tmp_path: Path) -> None:
-    steps = _step_views(
-        default_config("production_grompp_test"), config_dir=tmp_path
-    )
+    steps = _step_views(default_config("production_grompp_test"), config_dir=tmp_path)
     production_grompp = next(step for step in steps if step.name == "production-grompp")
 
     project_root = tmp_path.resolve()
@@ -985,7 +902,9 @@ def test_mdrun_does_not_add_ntmpi_for_mpi_engine(tmp_path: Path) -> None:
     assert em.command[:4] == ["gmx_mpi", "mdrun", "-v", "-deffnm"]
 
 
-def test_workflow_defers_input_existence_checks_until_validation(tmp_path: Path) -> None:
+def test_workflow_defers_input_existence_checks_until_validation(
+    tmp_path: Path,
+) -> None:
     config = default_config("non_strict_test")
 
     steps = _step_views(config, config_dir=tmp_path)

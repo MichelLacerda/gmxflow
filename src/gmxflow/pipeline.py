@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence as SequenceABC
+from collections.abc import Callable, Mapping, Sequence as SequenceABC
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from gmxflow.command import Command, CommandSpec, ProcessCommand
 from gmxflow.command_executor import CommandResult
@@ -85,13 +85,6 @@ class Step(Protocol):
     def run(self, context: RunContext) -> None: ...
 
 
-class ComposableStep(Step):
-    """Optional mixin that enables ``step_a | step_b`` composition."""
-
-    def __or__(self, other: WorkflowItem) -> Sequence:
-        return Sequence(self, other)
-
-
 class RunContext(Protocol):
     """Capabilities available to a step while the executor runs it."""
 
@@ -112,7 +105,7 @@ class RunContext(Protocol):
 
 
 @dataclass
-class GromacsCommandStep(ComposableStep):
+class GromacsCommandStep:
     """Shared command execution mechanics for concrete workflow steps."""
 
     id: str
@@ -126,7 +119,6 @@ class GromacsCommandStep(ComposableStep):
     stdin: str | None = None
     env: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     state: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
-    parallel: bool = False
     version: str = "1"
 
     def __post_init__(self) -> None:
@@ -1250,85 +1242,6 @@ class ReportStep(GromacsCommandStep):
 
 
 @dataclass(frozen=True)
-class Sequence:
-    """An ordered composition of workflow items."""
-
-    items: tuple[WorkflowItem, ...]
-
-    def __init__(self, *items: WorkflowItem) -> None:
-        if not items:
-            raise ValueError("Sequence precisa conter ao menos um item")
-        object.__setattr__(self, "items", items)
-
-    def __or__(self, other: WorkflowItem) -> Sequence:
-        return Sequence(self, other)
-
-
-@dataclass(frozen=True)
-class Parallel:
-    """Independent workflow branches followed by an implicit join."""
-
-    branches: tuple[WorkflowItem, ...]
-
-    def __init__(self, *branches: WorkflowItem) -> None:
-        if not branches:
-            raise ValueError("Parallel precisa conter ao menos um ramo")
-        object.__setattr__(self, "branches", branches)
-
-    def __or__(self, other: WorkflowItem) -> Sequence:
-        return Sequence(self, other)
-
-
-WorkflowItem: TypeAlias = Step | Sequence | Parallel
-
-
-@dataclass(frozen=True)
-class WorkflowStepDescription:
-    id: str
-    name: str
-    inputs: tuple[str, ...]
-    outputs: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class Workflow:
-    """Immutable, inspectable description of an explicitly composed workflow.
-
-    This description does not execute steps or perform filesystem operations.
-    """
-
-    steps: tuple[WorkflowStepDescription, ...]
-
-    def __init__(self, workflow: WorkflowItem) -> None:
-        descriptions = tuple(
-            WorkflowStepDescription(
-                id=step.id,
-                name=step.name,
-                inputs=tuple(artifact.key for artifact in step.inputs),
-                outputs=tuple(artifact.key for artifact in step.outputs),
-            )
-            for step in _flatten_workflow_items(workflow)
-        )
-        object.__setattr__(self, "steps", descriptions)
-        if not descriptions:
-            raise ValueError("Workflow precisa conter ao menos uma etapa")
-
-    def info(self) -> dict[str, object]:
-        """Return a structured summary without running or modifying the workflow."""
-        return {
-            "steps": [
-                {
-                    "id": step.id,
-                    "name": step.name,
-                    "inputs": list(step.inputs),
-                    "outputs": list(step.outputs),
-                }
-                for step in self.steps
-            ]
-        }
-
-
-@dataclass(frozen=True)
 class _LazyStep:
     step_class: type[object]
     args: tuple[object, ...] = ()
@@ -1393,10 +1306,7 @@ class WorkflowDeclaration:
             step = cast(Step, step)
             _validate_step(step)
             steps.append(step)
-        WorkflowGraph.from_workflow(
-            Sequence(*steps),
-            self._project_inputs(steps),
-        )
+        WorkflowPlan.from_steps(steps, self._project_inputs(steps))
         return tuple(steps)
 
     def _project_inputs(self, steps: SequenceABC[Step]) -> tuple[Artifact, ...]:
@@ -1428,11 +1338,11 @@ class WorkflowDeclaration:
         on_step_done: Callable[[WorkflowStepResult], None] | None = None,
     ) -> WorkflowExecutionReport:
         """Execute this declared workflow through the shared executor."""
-        from gmxflow.executor import run_workflow_graph, run_workspace_setup
+        from gmxflow.executor import run_workflow, run_workspace_setup
 
         steps = self.validate()
         project_inputs = self._project_inputs(steps)
-        graph = WorkflowGraph.from_workflow(Sequence(*steps), project_inputs)
+        plan = WorkflowPlan.from_steps(steps, project_inputs)
         paths: dict[str, Path] = {}
         custom_external_keys = {item.key for item in self.external_inputs}
         for artifact in project_inputs:
@@ -1461,8 +1371,8 @@ class WorkflowDeclaration:
                 )
             paths[key] = path
 
-        preflight = run_workflow_graph(
-            graph,
+        preflight = run_workflow(
+            plan,
             project_root=self.project_root,
             artifact_paths=paths,
             state_path=state_path,
@@ -1473,14 +1383,14 @@ class WorkflowDeclaration:
         if any(isinstance(step, GromacsCommandStep) for step in steps):
             self._validate_gromacs_requirements()
             run_workspace_setup(self.config, self.project_root)
-        for artifact_key in graph.project_inputs:
+        for artifact_key in plan.project_inputs:
             input_path = preflight.artifact_paths[artifact_key]
             if not input_path.exists() or not os.access(input_path, os.R_OK):
                 raise FileNotFoundError(
                     f"Arquivo de entrada não encontrado: {input_path}"
                 )
-        return run_workflow_graph(
-            graph,
+        return run_workflow(
+            plan,
             project_root=self.project_root,
             artifact_paths=preflight.artifact_paths,
             state_path=state_path,
@@ -1886,86 +1796,34 @@ class PipelineBuilder:
         return self._add("report")
 
 
-def _flatten_workflow_items(workflow: WorkflowItem) -> Iterable[Step]:
-    if isinstance(workflow, Sequence):
-        for item in workflow.items:
-            yield from _flatten_workflow_items(item)
-    elif isinstance(workflow, Parallel):
-        raise TypeError("Workflow linear não aceita Parallel")
-    else:
-        yield workflow
-
-
 @dataclass(frozen=True)
-class WorkflowGraph:
-    """Validated dependency graph consumed by the workflow executor."""
+class WorkflowPlan:
+    """Validated, ordered Steps and their artifact contracts."""
 
     steps: Mapping[str, Step]
-    dependencies: Mapping[str, frozenset[str]]
     producers: Mapping[str, str | None]
     artifacts: Mapping[str, Artifact]
     project_inputs: frozenset[str]
-    parallel_groups: tuple[tuple[frozenset[str], ...], ...]
+    order: tuple[str, ...]
 
     @classmethod
-    def from_workflow(
+    def from_steps(
         cls,
-        workflow: WorkflowItem,
-        project_inputs: Iterable[Artifact] = (),
-    ) -> WorkflowGraph:
-        steps: dict[str, Step] = {}
-        graph: dict[str, set[str]] = {}
-        parallel_groups: list[tuple[frozenset[str], ...]] = []
+        steps: SequenceABC[Step] | Step,
+        project_inputs: SequenceABC[Artifact] = (),
+    ) -> WorkflowPlan:
+        ordered_steps = tuple(steps) if isinstance(steps, SequenceABC) else (steps,)
+        if not ordered_steps:
+            raise ValueError("Pipeline vazia: adicione ao menos um Step")
 
-        def visit(item: WorkflowItem) -> tuple[set[str], set[str]]:
-            if isinstance(item, Sequence):
-                entries: set[str] = set()
-                previous_exits: set[str] = set()
-                for child in item.items:
-                    child_entries, child_exits = visit(child)
-                    if not entries:
-                        entries = child_entries
-                    for predecessor in previous_exits:
-                        for successor in child_entries:
-                            graph[predecessor].add(successor)
-                    previous_exits = child_exits
-                return entries, previous_exits
-
-            if isinstance(item, Parallel):
-                branch_sets: list[frozenset[str]] = []
-                all_entries: set[str] = set()
-                all_exits: set[str] = set()
-                for branch in item.branches:
-                    branch_entries, branch_exits = visit(branch)
-                    branch_nodes = _workflow_step_ids(branch)
-                    if any(
-                        not getattr(steps[step_id], "parallel", False)
-                        for step_id in branch_nodes
-                    ):
-                        ineligible = sorted(
-                            step_id
-                            for step_id in branch_nodes
-                            if not getattr(steps[step_id], "parallel", False)
-                        )
-                        raise ValueError(
-                            "Etapas não elegíveis para Parallel: "
-                            + ", ".join(ineligible)
-                        )
-                    branch_sets.append(frozenset(branch_nodes))
-                    all_entries.update(branch_entries)
-                    all_exits.update(branch_exits)
-                parallel_groups.append(tuple(branch_sets))
-                return all_entries, all_exits
-
-            step = item
+        by_id: dict[str, Step] = {}
+        position: dict[str, int] = {}
+        for index, step in enumerate(ordered_steps):
             _validate_step(step)
-            if step.id in steps:
+            if step.id in by_id:
                 raise ValueError(f"ID de etapa duplicado no workflow: {step.id!r}")
-            steps[step.id] = step
-            graph[step.id] = set()
-            return {step.id}, {step.id}
-
-        visit(workflow)
+            by_id[step.id] = step
+            position[step.id] = index
 
         external_inputs: dict[str, Artifact] = {}
         for artifact in project_inputs:
@@ -1975,7 +1833,7 @@ class WorkflowGraph:
 
         producers: dict[str, str | None] = {key: None for key in external_inputs}
         artifacts = dict(external_inputs)
-        for step in steps.values():
+        for step in ordered_steps:
             for artifact in step.outputs:
                 if artifact.key in producers:
                     raise ValueError(
@@ -1985,7 +1843,7 @@ class WorkflowGraph:
                 producers[artifact.key] = step.id
                 artifacts[artifact.key] = artifact
 
-        for step in steps.values():
+        for step in ordered_steps:
             for artifact in step.inputs:
                 producer_id = producers.get(artifact.key, "missing")
                 if producer_id == "missing":
@@ -1997,7 +1855,7 @@ class WorkflowGraph:
                     if producer_id is None
                     else next(
                         output
-                        for output in steps[producer_id].outputs
+                        for output in by_id[producer_id].outputs
                         if output.key == artifact.key
                     )
                 )
@@ -2007,69 +1865,22 @@ class WorkflowGraph:
                         f"esperado {artifact.kind!r}, produzido como "
                         f"{producer_artifact.kind!r}"
                     )
-                if producer_id is not None:
-                    graph[producer_id].add(step.id)
-
-        cycle = _find_cycle(graph)
-        if cycle:
-            raise ValueError(f"Workflow contém dependência cíclica: {cycle}")
-
-        for branches in parallel_groups:
-            for index, left in enumerate(branches):
-                for right in branches[index + 1 :]:
-                    if any(
-                        _has_path(graph, left_step, right_step)
-                        or _has_path(graph, right_step, left_step)
-                        for left_step in left
-                        for right_step in right
-                    ):
-                        raise ValueError(
-                            "Ramos de Parallel possuem dependência entre si"
-                        )
+                if (
+                    producer_id is not None
+                    and position[producer_id] >= position[step.id]
+                ):
+                    raise ValueError(
+                        f"Etapa {step.id!r} requer artefato {artifact.key!r} "
+                        "produzido em uma etapa posterior"
+                    )
 
         return cls(
-            steps=MappingProxyType(steps),
-            dependencies=MappingProxyType(
-                {
-                    step_id: frozenset(
-                        predecessor
-                        for predecessor, successors in graph.items()
-                        if step_id in successors
-                    )
-                    for step_id in graph
-                }
-            ),
+            steps=MappingProxyType(by_id),
             producers=MappingProxyType(producers),
             artifacts=MappingProxyType(artifacts),
             project_inputs=frozenset(external_inputs),
-            parallel_groups=tuple(parallel_groups),
+            order=tuple(step.id for step in ordered_steps),
         )
-
-    @property
-    def topological_order(self) -> tuple[str, ...]:
-        """Return a deterministic order consistent with all dependencies."""
-        successors: dict[str, set[str]] = {step_id: set() for step_id in self.steps}
-        indegree = {
-            step_id: len(predecessors)
-            for step_id, predecessors in self.dependencies.items()
-        }
-        for step_id, predecessors in self.dependencies.items():
-            for predecessor in predecessors:
-                successors[predecessor].add(step_id)
-
-        ready = sorted(step_id for step_id, count in indegree.items() if count == 0)
-        ordered: list[str] = []
-        while ready:
-            step_id = ready.pop(0)
-            ordered.append(step_id)
-            for successor in sorted(successors[step_id]):
-                indegree[successor] -= 1
-                if indegree[successor] == 0:
-                    ready.append(successor)
-                    ready.sort()
-        if len(ordered) != len(self.steps):
-            raise ValueError("Workflow contém dependência cíclica")
-        return tuple(ordered)
 
 
 def _validate_step(step: Step) -> None:
@@ -2077,9 +1888,6 @@ def _validate_step(step: Step) -> None:
         raise ValueError("Step.id deve ser uma string não vazia")
     if not isinstance(step.name, str) or not step.name.strip():
         raise ValueError(f"Step {step.id!r} precisa de um name não vazio")
-    parallel = getattr(step, "parallel", False)
-    if not isinstance(parallel, bool):
-        raise ValueError(f"Step {step.id!r}: parallel deve ser bool")
     if not isinstance(step.version, str) or not step.version.strip():
         raise ValueError(f"Step {step.id!r}: version deve ser uma string não vazia")
     if not isinstance(step.state, Mapping):
@@ -2097,145 +1905,6 @@ def _validate_step(step: Step) -> None:
         keys = [artifact.key for artifact in artifacts]
         if len(keys) != len(set(keys)):
             raise ValueError(f"Step {step.id!r}: chaves duplicadas em {field_name}")
-
-
-def _workflow_step_ids(item: WorkflowItem) -> set[str]:
-    if isinstance(item, Sequence):
-        return set().union(*(_workflow_step_ids(child) for child in item.items))
-    if isinstance(item, Parallel):
-        return set().union(*(_workflow_step_ids(branch) for branch in item.branches))
-    return {item.id}
-
-
-def _has_path(graph: Mapping[str, set[str]], start: str, goal: str) -> bool:
-    pending = [start]
-    visited: set[str] = set()
-    while pending:
-        current = pending.pop()
-        if current == goal:
-            return True
-        if current not in visited:
-            visited.add(current)
-            pending.extend(graph[current] - visited)
-    return False
-
-
-def _find_cycle(graph: Mapping[str, set[str]]) -> str | None:
-    active: list[str] = []
-    active_set: set[str] = set()
-    complete: set[str] = set()
-
-    def visit(step_id: str) -> list[str] | None:
-        if step_id in active_set:
-            cycle_start = active.index(step_id)
-            return [*active[cycle_start:], step_id]
-        if step_id in complete:
-            return None
-        active.append(step_id)
-        active_set.add(step_id)
-        for successor in graph[step_id]:
-            cycle = visit(successor)
-            if cycle is not None:
-                return cycle
-        active.pop()
-        active_set.remove(step_id)
-        complete.add(step_id)
-        return None
-
-    for step_id in graph:
-        cycle = visit(step_id)
-        if cycle is not None:
-            return " -> ".join(cycle)
-    return None
-
-
-def _build_concrete_steps(
-    config: GmxFlowConfig, project_root: Path, config_path: Path
-) -> list[GromacsCommandStep]:
-    """Create the canonical ordered step instances shared by API and CLI."""
-    steps: list[GromacsCommandStep] = [
-        PrepareComplexStep.from_config(config, project_root, config_path)
-    ]
-    if config.input.ligand_kind == "small_molecule":
-        steps.extend(
-            [
-                LigandTopologyStep.from_config(config, project_root, config_path),
-                ProteinTopologyStep.from_config(config, project_root),
-                AssembleComplexStep.from_config(config, project_root, config_path),
-            ]
-        )
-    else:
-        steps.append(BuildTopologyStep.from_config(config, project_root))
-
-    steps.extend(
-        [
-            CreateBoxStep.from_config(config, project_root),
-            SolvateSystemStep.from_config(config, project_root, config_path),
-            PrepareIonsStep.from_config(config, project_root),
-            AddIonsStep.from_config(config, project_root, config_path),
-            PrepareEnergyMinimizationStep.from_config(config, project_root),
-            EnergyMinimizationStep.from_config(config, project_root),
-            PrepareNvtStep.from_config(config, project_root),
-            NvtEquilibrationStep.from_config(config, project_root),
-            PrepareNptStep.from_config(config, project_root),
-            NptEquilibrationStep.from_config(config, project_root),
-            PrepareProductionStep.from_config(config, project_root),
-            ProductionStep.from_config(config, project_root),
-            RemovePeriodicJumpsStep.from_config(config, project_root),
-            CenterTrajectoryStep.from_config(config, project_root),
-            FitTrajectoryStep.from_config(config, project_root),
-            AnalyzeTrajectoryStep.from_config(config, project_root, config_path),
-            ThermodynamicsStep.from_config(config, project_root, config_path),
-        ]
-    )
-    if config.analysis.interaction_energy:
-        steps.append(
-            InteractionEnergyStep.from_config(config, project_root, config_path)
-        )
-    if config.analysis.sasa:
-        steps.append(SasaStep.from_config(config, project_root, config_path))
-    steps.extend(
-        [
-            PlotAnalysisStep.from_config(config, project_root, config_path),
-            ReportStep.from_config(config, project_root, config_path),
-        ]
-    )
-    return steps
-
-
-def build_workflow(
-    config: GmxFlowConfig,
-    config_dir: Path,
-    *,
-    config_path: Path | None = None,
-    from_step: str | None = None,
-    until: str | None = None,
-) -> Sequence:
-    """Compose a project workflow from its concrete Steps."""
-    root = config_dir.expanduser().resolve()
-    resolved_config = (config_path or root / "project.toml").expanduser().resolve()
-    concrete_steps = _build_concrete_steps(config, root, resolved_config)
-    if from_step is not None or until is not None:
-        ids = [step.id for step in concrete_steps]
-        start = _concrete_step_index(ids, from_step) if from_step else 0
-        end = _concrete_step_index(ids, until) + 1 if until else len(ids)
-        if start >= end:
-            raise ValueError(
-                "--from-step deve apontar para uma etapa anterior ou igual a --until"
-            )
-        concrete_steps = concrete_steps[start:end]
-
-    return Sequence(*concrete_steps)
-
-
-def _concrete_step_index(step_ids: list[str], step_id: str) -> int:
-    try:
-        return step_ids.index(step_id)
-    except ValueError as error:
-        valid = ", ".join(step_ids)
-        raise ValueError(
-            f"Etapa desconhecida: {step_id}. Etapas válidas: {valid}"
-        ) from error
 
 
 def _resolve_from_config(value: str, config_dir: Path) -> Path:

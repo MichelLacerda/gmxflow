@@ -24,7 +24,7 @@ from gmxflow.config import GmxFlowConfig
 from gmxflow.pipeline import (
     Artifact,
     Step,
-    WorkflowGraph,
+    WorkflowPlan,
 )
 from gmxflow.runner import format_command
 from gmxflow.workspace import ensure_workspace
@@ -54,7 +54,6 @@ class WorkflowStepResult:
 @dataclass(frozen=True)
 class WorkflowExecutionReport:
     results: tuple[WorkflowStepResult, ...]
-    dependencies: Mapping[str, frozenset[str]]
     artifact_paths: Mapping[str, Path]
     dry_run: bool = False
 
@@ -82,8 +81,8 @@ class WorkflowExecutionError(RuntimeError):
         super().__init__("Workflow falhou nas etapas: " + ", ".join(failed_ids))
 
 
-def run_workflow_graph(
-    graph: WorkflowGraph,
+def run_workflow(
+    plan: WorkflowPlan,
     *,
     project_root: Path,
     artifact_paths: Mapping[str, Path],
@@ -94,14 +93,14 @@ def run_workflow_graph(
     on_step_start: Callable[[Step], None] | None = None,
     on_step_done: Callable[[WorkflowStepResult], None] | None = None,
 ) -> WorkflowExecutionReport:
-    """Execute a validated graph sequentially, or return its dry-run plan.
+    """Execute validated Steps in their declared linear order.
 
-    Artifact paths are supplied by the caller because graph artifacts have
+    Artifact paths are supplied by the caller because Step artifacts have
     logical identities independent of any project directory layout. This
-    executor deliberately does not schedule parallel branches concurrently.
+    executor stops successor Steps after a failure.
     """
     root = project_root.expanduser().resolve()
-    resolved_artifact_paths = _resolve_artifact_paths(graph, root, artifact_paths)
+    resolved_artifact_paths = _resolve_artifact_paths(plan, root, artifact_paths)
     resolved_global_inputs = tuple(
         path.expanduser().resolve() for path in global_inputs
     )
@@ -110,7 +109,7 @@ def run_workflow_graph(
     if not state_path.is_absolute():
         state_path = root / state_path
     state_path = state_path.expanduser().resolve()
-    ordered_ids = graph.topological_order
+    ordered_ids = plan.order
     log_paths = {
         step_id: log_dir / f"{index:02d}_{_safe_step_id(step_id)}.log"
         for index, step_id in enumerate(ordered_ids, start=1)
@@ -128,14 +127,14 @@ def run_workflow_graph(
             on_step_done(result)
 
     normalized_states = {
-        step_id: _normalized_step_state(graph.steps[step_id]) for step_id in ordered_ids
+        step_id: _normalized_step_state(plan.steps[step_id]) for step_id in ordered_ids
     }
 
     external_inputs = {
         artifact.key
-        for step in graph.steps.values()
+        for step in plan.steps.values()
         for artifact in step.inputs
-        if graph.producers[artifact.key] is None
+        if plan.producers[artifact.key] is None
     }
     unavailable_project_inputs = [
         resolved_artifact_paths[key]
@@ -160,22 +159,23 @@ def run_workflow_graph(
         ]
         return WorkflowExecutionReport(
             results=tuple(results),
-            dependencies=graph.dependencies,
             artifact_paths=MappingProxyType(resolved_artifact_paths),
             dry_run=True,
         )
 
     log_dir.mkdir(parents=True, exist_ok=True)
-    for step_id in ordered_ids:
-        step = graph.steps[step_id]
+    for index, step_id in enumerate(ordered_ids):
+        step = plan.steps[step_id]
         if on_step_start is not None:
             on_step_start(step)
         step_log = log_paths[step_id]
-        blocked_by = sorted(
-            predecessor
-            for predecessor in graph.dependencies[step_id]
-            if states.get(predecessor)
+        previous_step = ordered_ids[index - 1] if index else None
+        blocked_by = (
+            [previous_step]
+            if previous_step is not None
+            and states.get(previous_step)
             in {WorkflowStepStatus.FAILED, WorkflowStepStatus.BLOCKED}
+            else []
         )
         if blocked_by:
             message = "Bloqueada por falha em: " + ", ".join(blocked_by)
@@ -374,7 +374,6 @@ def run_workflow_graph(
 
     report = WorkflowExecutionReport(
         results=tuple(results),
-        dependencies=graph.dependencies,
         artifact_paths=MappingProxyType(resolved_artifact_paths),
     )
     if any(result.status is WorkflowStepStatus.FAILED for result in results):
@@ -451,11 +450,11 @@ class _WorkflowRunContext:
 
 
 def _resolve_artifact_paths(
-    graph: WorkflowGraph,
+    plan: WorkflowPlan,
     project_root: Path,
     artifact_paths: Mapping[str, Path],
 ) -> dict[str, Path]:
-    expected = set(graph.artifacts)
+    expected = set(plan.artifacts)
     provided = set(artifact_paths)
     missing = sorted(expected - provided)
     extra = sorted(provided - expected)

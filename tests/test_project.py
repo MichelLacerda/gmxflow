@@ -75,7 +75,7 @@ def test_project_notebook_helpers_delegate_to_display_functions(
         log_path=project.root / "work" / "logs" / "prepare.log",
     )
     execution_report = WorkflowExecutionReport(
-        results=(step_result,), dependencies={}, artifact_paths={}
+        results=(step_result,), artifact_paths={}
     )
 
     project.show_report()

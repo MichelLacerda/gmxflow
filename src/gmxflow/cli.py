@@ -963,8 +963,7 @@ def _print_workflow_dry_run(
     for index, result in enumerate(report.results, start=1):
         step_id = result.step_id
         step = by_id[step_id]
-        dependencies = ", ".join(sorted(report.dependencies[step_id])) or "-"
-        console.print(f"{index}. [bold]{step_id}[/bold] | depende de: {dependencies}")
+        console.print(f"{index}. [bold]{step_id}[/bold]")
         console.print(f"   Descrição: {step.name}")
         console.print(f"   Workdir: {step.workdir}")
         console.print(f"   Comando: {' '.join(step.command)}")
