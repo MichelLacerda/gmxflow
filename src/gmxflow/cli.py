@@ -50,7 +50,11 @@ app = typer.Typer(
     help="CLI para preparar, executar e analisar pipelines de dinâmica molecular com GROMACS."
 )
 forcefield_app = typer.Typer(help="Gerencia force fields externos do GROMACS.")
-app.add_typer(forcefield_app, name="forcefield")
+app.add_typer(
+    forcefield_app,
+    name="forcefield",
+    rich_help_panel="Projeto e execução",
+)
 console = Console()
 
 
@@ -157,7 +161,7 @@ def forcefield_install(
     console.print(f"Force field instalado em: [bold]{installed}[/bold]", soft_wrap=True)
 
 
-@app.command()
+@app.command(rich_help_panel="Projeto e execução")
 def startproject(
     name: Annotated[str, typer.Argument(help="Nome do projeto a ser criado.")],
     destination: Annotated[
@@ -222,7 +226,7 @@ def startproject(
     console.print(f"Notebook Jupyter: [bold]{project_dir / 'project.ipynb'}[/bold]")
 
 
-@app.command()
+@app.command(rich_help_panel="Projeto e execução")
 def validate(
     config: Annotated[
         Path,
@@ -249,7 +253,7 @@ def validate(
     console.print(f"Pipeline válida: {loaded.pipeline.file} ({len(steps)} etapas)")
 
 
-@app.command("list-residues")
+@app.command("list-residues", rich_help_panel="Ferramentas avançadas")
 def list_residues(
     config: Annotated[
         Path,
@@ -316,7 +320,7 @@ def list_residues(
         )
 
 
-@app.command()
+@app.command(rich_help_panel="Projeto e execução")
 def plan(
     config: Annotated[
         Path,
@@ -346,14 +350,14 @@ def plan(
     console.print(table)
 
 
-@app.command()
+@app.command(rich_help_panel="Ferramentas avançadas")
 def templates() -> None:
     """Lista os templates Jinja2 distribuídos com a CLI."""
     for template in available_templates():
         console.print(template)
 
 
-@app.command("render-templates")
+@app.command("render-templates", rich_help_panel="Ferramentas avançadas")
 def render_templates_command(
     config: Annotated[
         Path,
@@ -383,7 +387,7 @@ def render_templates_command(
         console.print(f"Template renderizado: [bold]{item.output_path}[/bold]")
 
 
-@app.command("setup-workspace")
+@app.command("setup-workspace", rich_help_panel="Ferramentas avançadas")
 def setup_workspace(
     config: Annotated[
         Path,
@@ -404,7 +408,7 @@ def setup_workspace(
         console.print(f"Template existente: {path}")
 
 
-@app.command("clean")
+@app.command("clean", rich_help_panel="Projeto e execução")
 def clean(
     config: Annotated[
         Path,
@@ -439,7 +443,7 @@ def clean(
         console.print("Nenhum artefato para remover.")
 
 
-@app.command("prepare-complex")
+@app.command("prepare-complex", rich_help_panel="Ferramentas avançadas")
 def prepare_complex(
     config: Annotated[
         Path,
@@ -487,7 +491,7 @@ def prepare_complex(
     console.print(f"Pontes S-S: {result.disulfide_residues or '-'}")
 
 
-@app.command("prepare-ligand")
+@app.command("prepare-ligand", rich_help_panel="Ferramentas avançadas")
 def prepare_ligand(
     config: Annotated[
         Path,
@@ -523,7 +527,7 @@ def prepare_ligand(
         console.print(f"[yellow]Aviso:[/yellow] {warning}")
 
 
-@app.command("assemble-complex")
+@app.command("assemble-complex", rich_help_panel="Ferramentas avançadas")
 def assemble_complex(
     config: Annotated[
         Path,
@@ -553,7 +557,7 @@ def assemble_complex(
     console.print(f"Átomos do ligante: {result.ligand_atoms}")
 
 
-@app.command("solvate-system")
+@app.command("solvate-system", rich_help_panel="Ferramentas avançadas")
 def solvate_system(
     config: Annotated[
         Path,
@@ -675,7 +679,7 @@ def genion_system(
         raise typer.Exit(code=completed.returncode)
 
 
-@app.command("analyze")
+@app.command("analyze", rich_help_panel="Ferramentas avançadas")
 def analyze(
     config: Annotated[
         Path,
@@ -697,7 +701,7 @@ def analyze(
         )
 
 
-@app.command("interaction-energy")
+@app.command("interaction-energy", rich_help_panel="Ferramentas avançadas")
 def interaction_energy(
     config: Annotated[
         Path,
@@ -719,7 +723,7 @@ def interaction_energy(
         )
 
 
-@app.command("thermodynamics")
+@app.command("thermodynamics", rich_help_panel="Ferramentas avançadas")
 def thermodynamics(
     config: Annotated[
         Path,
@@ -742,7 +746,7 @@ def thermodynamics(
         )
 
 
-@app.command("sasa")
+@app.command("sasa", rich_help_panel="Ferramentas avançadas")
 def sasa(
     config: Annotated[
         Path,
@@ -764,7 +768,7 @@ def sasa(
         )
 
 
-@app.command("plot-analysis")
+@app.command("plot-analysis", rich_help_panel="Ferramentas avançadas")
 def plot_analysis(
     config: Annotated[
         Path,
@@ -792,7 +796,7 @@ def plot_analysis(
         )
 
 
-@app.command("report")
+@app.command("report", rich_help_panel="Ferramentas avançadas")
 def report(
     config: Annotated[
         Path,
@@ -812,7 +816,7 @@ def report(
     console.print(f"Relatório HTML: [bold]{result.report_html}[/bold]")
 
 
-@app.command()
+@app.command(rich_help_panel="Projeto e execução")
 def run(
     config: Annotated[
         Path,

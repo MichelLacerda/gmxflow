@@ -108,7 +108,20 @@ O diretório padrão segue `XDG_DATA_HOME` no Linux/macOS (por padrão `~/.local
 gmxflow --help
 ```
 
-Mostra os comandos disponíveis.
+Os comandos estão agrupados em **Projeto e execução** e **Ferramentas avançadas**.
+Para o fluxo normal, comece criando o projeto, confira a pipeline declarada em
+`pipeline.py` e execute-a com `run`:
+
+```sh
+gmxflow startproject example
+gmxflow validate --project example/project.toml
+gmxflow plan --project example/project.toml
+gmxflow run --project example/project.toml
+```
+
+Os comandos de ferramentas avançadas permitem executar operações isoladas ou
+inspecionar arquivos intermediários. Eles continuam disponíveis para diagnóstico
+e uso manual; a pipeline do projeto segue sendo a definição da execução completa.
 
 ### Criar projeto
 
