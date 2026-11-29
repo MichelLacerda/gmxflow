@@ -240,7 +240,7 @@ def startproject(
         typer.Option("--force", help="Permite sobrescrever arquivos gerados."),
     ] = False,
 ) -> None:
-    """Cria uma estrutura inicial de projeto, inspirado no startproject do Django."""
+    """Cria um projeto com configuração, pipeline e notebook iniciais."""
     try:
         project_dir = create_project(
             name=name,
@@ -453,12 +453,15 @@ def clean(
     ] = Path("project.toml"),
     templates: Annotated[
         bool,
-        typer.Option("--templates", help="Remove também os .mdp renderizados."),
+        typer.Option(
+            "--templates", help="Remove também os templates .mdp preservados por padrão."
+        ),
     ] = False,
     all_work: Annotated[
         bool,
         typer.Option(
-            "--all-work", help="Remove todo work/ e recria diretórios vazios."
+            "--all-work",
+            help="Remove todo work/, inclusive os templates .mdp, e recria as pastas.",
         ),
     ] = False,
 ) -> None:
@@ -944,14 +947,20 @@ def run(
     ] = False,
     from_step: Annotated[
         str | None,
-        typer.Option("--from-step", help="Executa a partir de uma etapa específica."),
+        typer.Option(
+            "--from-step",
+            help="ID da primeira etapa a executar; consulte gmxflow plan.",
+        ),
     ] = None,
     until: Annotated[
         str | None,
-        typer.Option("--until", help="Executa até uma etapa específica, inclusive."),
+        typer.Option(
+            "--until",
+            help="ID da última etapa a executar, inclusive; consulte gmxflow plan.",
+        ),
     ] = None,
 ) -> None:
-    """Executa a pipeline ou mostra o plano detalhado em modo dry-run."""
+    """Executa a pipeline declarada pelo projeto ou mostra seus comandos em dry-run."""
     config_path = config.expanduser().resolve()
     project = _open_project(config_path)
 
