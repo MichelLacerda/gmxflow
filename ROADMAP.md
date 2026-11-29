@@ -376,6 +376,7 @@ Pendente:
 - política de compatibilidade com versões do GROMACS.
 - instruções de usuário centradas em Conda/Micromamba e início do Jupyter pelo ambiente correto;
 - receita e canal de distribuição Conda, após estabilizar dependências e API.
+- avaliar uma plataforma de documentação Python, incluindo Read the Docs, MkDocs Material e alternativas atuais; escolher com base em versionamento, geração de API, busca, manutenção e integração com CI.
 
 ## Fase 8: Notificações De Execução
 
@@ -462,6 +463,7 @@ Ordem prática para os próximos passos:
 13. Implementar protonação manual por resíduo; avaliar Biopython e PDBFixer/OpenMM.
 14. Implementar notificações opcionais de execução por e-mail.
 15. Avaliar clustering opcional e métricas avançadas, sem chamar score próprio de `HADDOCK score`.
+16. Avaliar e selecionar a plataforma de documentação Python para publicar guias, tutoriais e referência da API.
 
 ## Critério De Maturidade
 

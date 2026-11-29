@@ -13,6 +13,7 @@ from gmxflow.command import Command, CommandSpec, ProcessCommand
 from gmxflow.command_executor import CommandResult
 from gmxflow.config import GmxFlowConfig
 from gmxflow.forcefields import resolve_forcefield
+from gmxflow.runner import gmx_executable
 
 if TYPE_CHECKING:
     from gmxflow.command_executor import CommandExecutor
@@ -251,7 +252,7 @@ class ProteinTopologyStep(GromacsCommandStep):
             id="protein-topology",
             name="Gerar topologia da proteína com pdb2gmx.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "pdb2gmx",
                 "-f",
                 str(root / "work" / "prep" / "receptor_fixed.pdb"),
@@ -296,7 +297,7 @@ class BuildTopologyStep(GromacsCommandStep):
             id="topology",
             name="Gerar topologia com pdb2gmx.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "pdb2gmx",
                 "-f",
                 str(prep / "complexo.pdb"),
@@ -386,7 +387,7 @@ class CreateBoxStep(GromacsCommandStep):
             id="box",
             name="Criar caixa de simulação.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "editconf",
                 "-f",
                 str(topo / "complexo.gro"),
@@ -459,7 +460,7 @@ class PrepareIonsStep(GromacsCommandStep):
         root = project_root.expanduser().resolve()
         box = root / "work" / "box"
         topology = root / "work" / "topo" / "topol_solvated.top"
-        gmx = _gmx_command(config)
+        gmx = gmx_executable(config)
         return cls(
             id="ions-grompp",
             name="Preparar entrada binária para adição de íons.",
@@ -531,7 +532,7 @@ class PrepareEnergyMinimizationStep(GromacsCommandStep):
             id="em-grompp",
             name="Preparar minimização de energia.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "grompp",
                 "-f",
                 "em.mdp",
@@ -562,7 +563,7 @@ class EnergyMinimizationStep(GromacsCommandStep):
         return cls(
             id="em",
             name="Executar minimização de energia.",
-            command=tuple(_mdrun_command(config, _gmx_command(config), "em")),
+            command=tuple(_mdrun_command(config, gmx_executable(config), "em")),
             workdir=em,
             input_paths=(em / "em.tpr",),
             output_paths=(
@@ -589,7 +590,7 @@ class PrepareNvtStep(GromacsCommandStep):
             id="nvt-grompp",
             name="Preparar equilíbrio NVT.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "grompp",
                 "-f",
                 "nvt.mdp",
@@ -622,7 +623,7 @@ class NvtEquilibrationStep(GromacsCommandStep):
         return cls(
             id="nvt",
             name="Executar equilíbrio NVT.",
-            command=tuple(_mdrun_command(config, _gmx_command(config), "nvt")),
+            command=tuple(_mdrun_command(config, gmx_executable(config), "nvt")),
             workdir=nvt,
             input_paths=(nvt / "nvt.tpr",),
             output_paths=(
@@ -650,7 +651,7 @@ class PrepareNptStep(GromacsCommandStep):
             id="npt-grompp",
             name="Preparar equilíbrio NPT.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "grompp",
                 "-f",
                 "npt.mdp",
@@ -690,7 +691,7 @@ class NptEquilibrationStep(GromacsCommandStep):
         return cls(
             id="npt",
             name="Executar equilíbrio NPT.",
-            command=tuple(_mdrun_command(config, _gmx_command(config), "npt")),
+            command=tuple(_mdrun_command(config, gmx_executable(config), "npt")),
             workdir=npt,
             input_paths=(npt / "npt.tpr",),
             output_paths=(
@@ -720,7 +721,7 @@ class PrepareProductionStep(GromacsCommandStep):
             id="production-grompp",
             name="Preparar produção MD.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "grompp",
                 "-f",
                 "md.mdp",
@@ -756,7 +757,7 @@ class ProductionStep(GromacsCommandStep):
         return cls(
             id="production",
             name="Executar produção MD.",
-            command=tuple(_mdrun_command(config, _gmx_command(config), "md")),
+            command=tuple(_mdrun_command(config, gmx_executable(config), "md")),
             workdir=prod,
             input_paths=(prod / "md.tpr",),
             output_paths=(
@@ -784,7 +785,7 @@ class RemovePeriodicJumpsStep(GromacsCommandStep):
             id="pbc-nojump",
             name="Remover saltos por condições periódicas.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "trjconv",
                 "-s",
                 "md.tpr",
@@ -817,7 +818,7 @@ class CenterTrajectoryStep(GromacsCommandStep):
             id="pbc-center",
             name="Centralizar sistema e manter moléculas compactas.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "trjconv",
                 "-s",
                 "md.tpr",
@@ -853,7 +854,7 @@ class FitTrajectoryStep(GromacsCommandStep):
             id="fit",
             name="Alinhar trajetória por rotação e translação.",
             command=(
-                _gmx_command(config),
+                gmx_executable(config),
                 "trjconv",
                 "-s",
                 "md.tpr",
@@ -1973,12 +1974,6 @@ def _resolve_project_path(path: Path, project_root: Path) -> Path:
     if not resolved.is_absolute():
         resolved = project_root / resolved
     return resolved.resolve()
-
-
-def _gmx_command(config: GmxFlowConfig) -> str:
-    if config.mdrun.engine in {"gmx", "gmx_mpi"}:
-        return config.mdrun.engine
-    return "gmx"
 
 
 def _gromacs_env(force_field_name: str, project_root: Path) -> dict[str, str]:

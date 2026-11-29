@@ -41,6 +41,7 @@ from gmxflow.pipeline import (
 from gmxflow.preparation import prepare_complex as prepare_complex_files
 from gmxflow.project import Project, available_templates, create_project
 from gmxflow.report import generate_report
+from gmxflow.runner import gmx_executable
 from gmxflow.small_molecule import assemble_small_molecule_complex
 from gmxflow.topology import reset_molecules_section
 from gmxflow.workspace import clean_workspace, ensure_workspace, render_templates
@@ -51,6 +52,24 @@ app = typer.Typer(
 forcefield_app = typer.Typer(help="Gerencia force fields externos do GROMACS.")
 app.add_typer(forcefield_app, name="forcefield")
 console = Console()
+
+
+def _load_config(config_path: Path) -> GmxFlowConfig:
+    """Load a project file and present file/validation errors as CLI input errors."""
+    path = config_path.expanduser().resolve()
+    try:
+        return load_config(path)
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(f"Não foi possível carregar {path}: {error}") from error
+
+
+def _open_project(config_path: Path) -> Project:
+    """Open a project while keeping configuration errors consistent across commands."""
+    path = config_path.expanduser().resolve()
+    try:
+        return Project.open(path)
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(f"Não foi possível carregar {path}: {error}") from error
 
 
 @dataclass(frozen=True)
@@ -211,11 +230,11 @@ def validate(
     ] = Path("project.toml"),
 ) -> None:
     """Valida a configuração e a pipeline declarada pelo projeto."""
-    project = Project.open(config)
+    project = _open_project(config)
     try:
         steps = project.load_pipeline().validate()
     except (
-        FileNotFoundError,
+        OSError,
         ImportError,
         SyntaxError,
         TypeError,
@@ -257,7 +276,10 @@ def list_residues(
             "Rode primeiro: gmxflow run --project project.toml --until prepare"
         )
 
-    residues = _read_pdb_residues(pdb_path)
+    try:
+        residues = _read_pdb_residues(pdb_path)
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(f"Não foi possível ler {pdb_path}: {error}") from error
     if chain is not None:
         residues = [residue for residue in residues if residue.chain == chain.strip()]
     wanted_resnames = _parse_resnames_filter(resnames)
@@ -302,11 +324,11 @@ def plan(
     ] = Path("project.toml"),
 ) -> None:
     """Mostra as etapas declaradas no arquivo de pipeline do projeto."""
-    project = Project.open(config)
+    project = _open_project(config)
     try:
         steps = project.load_pipeline().validate()
     except (
-        FileNotFoundError,
+        OSError,
         ImportError,
         SyntaxError,
         TypeError,
@@ -345,7 +367,7 @@ def render_templates_command(
     ] = False,
 ) -> None:
     """Renderiza os templates .mdp para work/ sem executar GROMACS."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -369,7 +391,7 @@ def setup_workspace(
     ] = Path("project.toml"),
 ) -> None:
     """Garante work/ e renderiza apenas templates .mdp ausentes."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
     setup = ensure_workspace(config=loaded, project_root=config_path.parent)
 
@@ -400,7 +422,7 @@ def clean(
     ] = False,
 ) -> None:
     """Remove artefatos regeneráveis de work/."""
-    load_config(config)
+    _load_config(config)
     config_path = config.expanduser().resolve()
     result = clean_workspace(
         project_root=config_path.parent,
@@ -429,7 +451,7 @@ def prepare_complex(
     ] = False,
 ) -> None:
     """Prepara a proteína, o ligante opcional e o complexo em work/prep."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
     project_root = config_path.parent
     output_dir = project_root / "work" / "prep"
@@ -480,7 +502,7 @@ def prepare_ligand(
     ] = None,
 ) -> None:
     """Converte .mol2 + .str CGenFF para topologia GROMACS do ligante."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -513,7 +535,7 @@ def assemble_complex(
     ] = Path("work/topo/topol_complex.top"),
 ) -> None:
     """Monta complexo .gro e topologia para ligante pequeno."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -549,7 +571,7 @@ def solvate_system(
     ] = Path("work/topo/topol.top"),
 ) -> None:
     """Normaliza a topologia e adiciona solvente."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
     project_root = config_path.parent
     source_topology = _resolve_project_path(str(topology_input), project_root)
@@ -571,7 +593,7 @@ def solvate_system(
         },
     )
     command = [
-        _gmx_command(loaded),
+        gmx_executable(loaded),
         "solvate",
         "-cp",
         "box.gro",
@@ -607,7 +629,7 @@ def genion_system(
     ] = Path("project.toml"),
 ) -> None:
     """Add ions while keeping the solvated topology unchanged."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
     project_root = config_path.parent
     source_topology = _resolve_project_path(str(topology_input), project_root)
@@ -620,7 +642,7 @@ def genion_system(
     output_topology.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source_topology, output_topology)
     command = [
-        _gmx_command(loaded),
+        gmx_executable(loaded),
         "genion",
         "-s",
         "ions.tpr",
@@ -661,7 +683,7 @@ def analyze(
     ] = Path("project.toml"),
 ) -> None:
     """Executa análises principais sobre a trajetória alinhada."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -683,7 +705,7 @@ def interaction_energy(
     ] = Path("project.toml"),
 ) -> None:
     """Calcula energia aproximada de interação receptor-ligante por rerun."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -705,7 +727,7 @@ def thermodynamics(
     ] = Path("project.toml"),
 ) -> None:
     """Extrai energia potencial, temperatura, pressão e densidade."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -728,7 +750,7 @@ def sasa(
     ] = Path("project.toml"),
 ) -> None:
     """Calcula SASA e BSA aproximado para receptor-ligante."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
@@ -752,10 +774,18 @@ def plot_analysis(
     """Gera figuras PNG a partir dos arquivos .xvg de análise."""
     from gmxflow.plots import generate_analysis_plots
 
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
-    results = generate_analysis_plots(loaded, project_root=config_path.parent)
+    try:
+        results = generate_analysis_plots(loaded, project_root=config_path.parent)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise typer.BadParameter(f"Não foi possível gerar as figuras: {error}") from error
+    if not results:
+        raise typer.BadParameter(
+            "Nenhuma série de análise foi encontrada em work/analysis. "
+            "Execute primeiro as etapas de análise da pipeline."
+        )
     for result in results:
         console.print(
             f"Figura gerada: {result.name} -> [bold]{result.output_path}[/bold]"
@@ -770,10 +800,13 @@ def report(
     ] = Path("project.toml"),
 ) -> None:
     """Gera relatório consolidado em outputs/."""
-    loaded = load_config(config)
+    loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
-    result = generate_report(loaded, project_root=config_path.parent)
+    try:
+        result = generate_report(loaded, project_root=config_path.parent)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise typer.BadParameter(f"Não foi possível gerar o relatório: {error}") from error
     console.print(f"Resumo JSON: [bold]{result.summary_json}[/bold]")
     console.print(f"Resumo texto: [bold]{result.summary_txt}[/bold]")
     console.print(f"Relatório HTML: [bold]{result.report_html}[/bold]")
@@ -809,7 +842,7 @@ def run(
 ) -> None:
     """Executa a pipeline ou mostra o plano detalhado em modo dry-run."""
     config_path = config.expanduser().resolve()
-    project = Project.open(config_path)
+    project = _open_project(config_path)
 
     try:
         workflow = project.load_pipeline().select_steps(
@@ -853,7 +886,7 @@ def run(
         try:
             report = workflow.run(dry_run=True, state_path=Path("work/state.json"))
             _print_workflow_dry_run(report, steps, workflow)
-        except (FileNotFoundError, RuntimeError, TypeError, ValueError) as error:
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
             raise typer.BadParameter(str(error)) from error
         return
 
@@ -885,7 +918,7 @@ def run(
             on_step_start=print_step_start,
             on_step_done=print_step_done,
         )
-    except (FileNotFoundError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
 
@@ -957,12 +990,6 @@ def _resolve_project_path(value: str | Path, project_root: Path) -> Path:
     if path.is_absolute():
         return path
     return project_root / path
-
-
-def _gmx_command(config: GmxFlowConfig) -> str:
-    if config.mdrun.engine in {"gmx", "gmx_mpi"}:
-        return config.mdrun.engine
-    return "gmx"
 
 
 def _read_pdb_residues(path: Path) -> list[ResidueInfo]:

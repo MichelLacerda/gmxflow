@@ -7,7 +7,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from gmxflow.config import GmxFlowConfig
-from gmxflow.runner import format_command
+from gmxflow.runner import format_command, gmx_executable
 
 
 class AnalysisCommandResult(BaseModel):
@@ -29,7 +29,7 @@ def run_analysis(
     analysis = work_dir / "analysis"
     analysis.mkdir(parents=True, exist_ok=True)
 
-    gmx = _gmx_command(config)
+    gmx = gmx_executable(config)
     if config.input.ligand_kind == "none":
         return _run_protein_only_analysis(gmx, prod, analysis, config)
 
@@ -208,7 +208,7 @@ def run_thermodynamic_analysis(
     work_dir = project_root / "work"
     analysis = work_dir / "analysis"
     analysis.mkdir(parents=True, exist_ok=True)
-    gmx = _gmx_command(config)
+    gmx = gmx_executable(config)
     requests = (
         ("em", work_dir / "em" / "em.edr", "Potential", "em_potential"),
         ("nvt", work_dir / "nvt" / "nvt.edr", "Temperature", "nvt_temperature"),
@@ -366,7 +366,7 @@ def run_interaction_energy(
     analysis = work_dir / "analysis"
     analysis.mkdir(parents=True, exist_ok=True)
 
-    gmx = _gmx_command(config)
+    gmx = gmx_executable(config)
     results: list[AnalysisCommandResult] = []
     results.append(
         _run_analysis_command(
@@ -438,7 +438,7 @@ def run_sasa_analysis(
     analysis = work_dir / "analysis"
     analysis.mkdir(parents=True, exist_ok=True)
 
-    gmx = _gmx_command(config)
+    gmx = gmx_executable(config)
     commands = [
         (
             "sasa-receptor",
@@ -764,12 +764,6 @@ def _ligand_residue_range(complex_pdb: Path, chain: str) -> tuple[int, int]:
             f"Não foi possível detectar resíduos do ligante na cadeia {chain}: {complex_pdb}"
         )
     return min(residues), max(residues)
-
-
-def _gmx_command(config: GmxFlowConfig) -> str:
-    if config.mdrun.engine in {"gmx", "gmx_mpi"}:
-        return config.mdrun.engine
-    return "gmx"
 
 
 def _interaction_rerun_command(
