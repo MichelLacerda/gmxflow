@@ -949,7 +949,10 @@ def run(
         str | None,
         typer.Option(
             "--from-step",
-            help="ID da primeira etapa a executar; consulte gmxflow plan.",
+            help=(
+                "ID da primeira etapa a executar; artefatos produzidos antes dela "
+                "devem já existir. Consulte gmxflow plan."
+            ),
         ),
     ] = None,
     until: Annotated[
