@@ -73,12 +73,12 @@ class WorkflowExecutionReport:
 class WorkflowExecutionError(RuntimeError):
     def __init__(self, report: WorkflowExecutionReport) -> None:
         self.report = report
-        failed_ids = [
-            result.step_id
+        failures = [
+            f"{result.step_id} (log: {result.log_path})"
             for result in report.results
             if result.status is WorkflowStepStatus.FAILED
         ]
-        super().__init__("Workflow falhou nas etapas: " + ", ".join(failed_ids))
+        super().__init__("Workflow falhou nas etapas: " + ", ".join(failures))
 
 
 def run_workflow(

@@ -1013,9 +1013,13 @@ def run(
 
     def print_step_done(result: WorkflowStepResult) -> None:
         index = indexes[result.step_id]
-        status = (
-            "ignorada" if result.status is WorkflowStepStatus.SKIPPED else "concluída"
-        )
+        status = {
+            WorkflowStepStatus.SUCCEEDED: "concluída",
+            WorkflowStepStatus.SKIPPED: "ignorada",
+            WorkflowStepStatus.FAILED: "falhou",
+            WorkflowStepStatus.BLOCKED: "bloqueada",
+            WorkflowStepStatus.PLANNED: "planejada",
+        }[result.status]
         console.print(
             f"[{index}/{total_steps} {(index / total_steps) * 100:5.1f}%] "
             f"Etapa {status}: [bold]{result.step_id}[/bold] "
