@@ -185,15 +185,14 @@ def create_project(
     gpu: str = "auto",
     profile: str = "standard",
 ) -> Path:
-    project_dir = destination / name
-    if project_dir.exists() and not force:
-        raise FileExistsError(f"O diretório já existe: {project_dir}")
-
-    project_dir.mkdir(parents=True, exist_ok=True)
-    for directory in PROJECT_DIRS:
-        (project_dir / directory).mkdir(exist_ok=True)
-    for directory in WORK_DIRS:
-        (project_dir / directory).mkdir(parents=True, exist_ok=True)
+    if (
+        not name
+        or name in {".", ".."}
+        or "/" in name
+        or "\\" in name
+        or "\x00" in name
+    ):
+        raise ValueError("O nome do projeto deve ser um nome de pasta simples.")
 
     config = default_config(name)
     if receptor:
@@ -220,6 +219,16 @@ def create_project(
         allowed={"standard", "smoke"},
         field_name="profile",
     )
+
+    project_dir = destination / name
+    if project_dir.exists() and not force:
+        raise FileExistsError(f"O diretório já existe: {project_dir}")
+
+    project_dir.mkdir(parents=True, exist_ok=True)
+    for directory in PROJECT_DIRS:
+        (project_dir / directory).mkdir(exist_ok=True)
+    for directory in WORK_DIRS:
+        (project_dir / directory).mkdir(parents=True, exist_ok=True)
 
     _write_text(project_dir / "project.toml", to_toml(config), force)
     pipeline_template = files("gmxflow").joinpath("templates", "pipeline.py.j2")

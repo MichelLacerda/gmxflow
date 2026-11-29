@@ -191,7 +191,10 @@ def forcefield_install(
 
 @app.command(rich_help_panel="Projeto e execução")
 def startproject(
-    name: Annotated[str, typer.Argument(help="Nome do projeto a ser criado.")],
+    name: Annotated[
+        str,
+        typer.Argument(help="Nome da nova pasta do projeto, sem caminhos."),
+    ],
     destination: Annotated[
         Path,
         typer.Option(
