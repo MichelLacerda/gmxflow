@@ -54,16 +54,22 @@ REAL_EXECUTION_STEPS = frozenset(
 def _path_artifact(path: Path) -> Artifact:
     resolved_path = path.expanduser().resolve()
     return Artifact(
-        key=str(resolved_path), kind=resolved_path.suffix.lstrip(".") or "file"
+        key=str(resolved_path),
+        kind=resolved_path.suffix.lstrip(".") or "file",
+        path=resolved_path,
     )
 
 
 @dataclass(frozen=True)
 class Artifact:
-    """Logical artifact declaration; physical paths are resolved elsewhere."""
+    """Artifact identity and optional project-relative or absolute file path.
+
+    Custom Steps should set ``path`` for files used by CLI preflight and execution.
+    """
 
     key: str
     kind: str
+    path: Path | None = None
 
     def __post_init__(self) -> None:
         if not self.key.strip():
@@ -1270,6 +1276,35 @@ class WorkflowDeclaration:
             self.external_inputs,
         )
 
+    def select_steps(
+        self, *, from_step: str | None = None, until: str | None = None
+    ) -> WorkflowDeclaration:
+        """Select a contiguous range from this explicit declaration."""
+        step_ids = [declaration.id for declaration in self.declarations]
+        try:
+            start = step_ids.index(from_step) if from_step is not None else 0
+            end = step_ids.index(until) + 1 if until is not None else len(step_ids)
+        except ValueError as error:
+            missing = (
+                from_step
+                if from_step is not None and from_step not in step_ids
+                else until
+            )
+            raise ValueError(
+                f"Etapa desconhecida: {missing}. Etapas válidas: " + ", ".join(step_ids)
+            ) from error
+        if start >= end:
+            raise ValueError(
+                "--from-step deve apontar para uma etapa anterior ou igual a --until"
+            )
+        return WorkflowDeclaration(
+            self.config,
+            self.project_root,
+            self.config_path,
+            self.declarations[start:end],
+            self.external_inputs,
+        )
+
     def info(self) -> dict[str, object]:
         """Summarize declared steps without materializing them."""
         return {"steps": [{"id": d.id, "name": d.name} for d in self.declarations]}
@@ -1361,6 +1396,20 @@ class WorkflowDeclaration:
                             f"Artefato {artifact.key!r} aponta para caminhos distintos"
                         )
                     paths[artifact.key] = path
+            for artifact in (*step.inputs, *step.outputs):
+                artifact_path = artifact.path
+                if artifact_path is None and Path(artifact.key).is_absolute():
+                    artifact_path = Path(artifact.key)
+                if artifact_path is None:
+                    continue
+                previous = paths.get(artifact.key)
+                if previous is not None and _resolve_project_path(
+                    previous, self.project_root
+                ) != _resolve_project_path(artifact_path, self.project_root):
+                    raise ValueError(
+                        f"Artefato {artifact.key!r} aponta para caminhos distintos"
+                    )
+                paths[artifact.key] = artifact_path
         for key, path in (artifact_paths or {}).items():
             previous = paths.get(key)
             if previous is not None and _resolve_project_path(
@@ -1648,6 +1697,11 @@ class PipelineBuilder:
         builder = object.__new__(PipelineBuilder)
         object.__setattr__(builder, "_workflow", workflow)
         return builder
+
+    def select_steps(
+        self, *, from_step: str | None = None, until: str | None = None
+    ) -> PipelineBuilder:
+        return self._with(self._workflow.select_steps(from_step=from_step, until=until))
 
     def info(self) -> dict[str, object]:
         return self._workflow.info()

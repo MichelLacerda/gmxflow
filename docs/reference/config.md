@@ -7,6 +7,9 @@ Exemplo gerado pelo `startproject`:
 name = "example"
 description = "Simulação de dinâmica molecular com GROMACS"
 
+[pipeline]
+file = "pipeline.py"
+
 # [paths]
 # Uso avançado: por padrão, o gmxflow usa a pasta onde está o project.toml
 # como raiz do projeto. Os arquivos intermediários ficam em ./work e os
@@ -85,6 +88,13 @@ band_alpha = 0.22
 
 - `name`: nome lógico do experimento.
 - `description`: descrição curta do objetivo da simulação.
+
+### `[pipeline]`
+
+- `file`: caminho do arquivo Python que declara a pipeline. Ele deve definir
+  `build_pipeline(project)` e retornar um `PipelineBuilder`. Caminhos relativos
+  são resolvidos a partir da pasta do `project.toml`; notebook e CLI carregam
+  essa mesma declaração.
 
 ### `# [paths]`
 

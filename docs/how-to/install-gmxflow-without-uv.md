@@ -80,37 +80,43 @@ from gmxflow.project import Project
 project = Project.create("meu_projeto")
 ```
 
-Isso cria a pasta `meu_projeto/` no diretório atual, com `project.toml`, `project.ipynb`, README e as pastas de trabalho. O método retorna o projeto já aberto; coloque os arquivos de entrada em `meu_projeto/inputs/` e atualize a configuração antes de validar ou executar. Se já existir uma pasta com esse nome, a criação falha sem sobrescrever seu conteúdo. A API permanece experimental.
+Isso cria a pasta `meu_projeto/` no diretório atual, com `project.toml`, `pipeline.py`, `project.ipynb`, README e as pastas de trabalho. O método retorna o projeto já aberto; coloque os arquivos de entrada em `meu_projeto/inputs/` e revise a configuração e a sequência em `pipeline.py` antes de validar ou executar. Se já existir uma pasta com esse nome, a criação falha sem sobrescrever seu conteúdo. A API permanece experimental.
 
 Para limpar artefatos intermediários pelo próprio notebook, execute `project.clean()`. Por padrão, ele limpa `work/`, preservando os templates `.mdp`, os arquivos em `inputs/` e os resultados em `outputs/`. Use `project.clean(remove_templates=True)` para remover também os templates, ou `project.clean(all_work=True)` para descartar todo o conteúdo de `work/` e recriar suas pastas.
 
-### Compor uma pipeline no notebook
+### Uma pipeline para o notebook e o CLI
 
-A execução usa os mesmos métodos de composição no notebook e na CLI. O notebook
-gerado pelo `startproject` mostra a sequência completa, incluindo a escolha
-explícita entre topologia de peptídeo/proteína e topologia de molécula pequena.
-O padrão de uso é:
+`pipeline.py` contém a única declaração da sequência do projeto. `project.toml`
+aponta para esse arquivo, e tanto o notebook quanto `gmxflow run` o carregam.
+Para inspecionar e executar no notebook:
 
 ```python
-workflow = project.pipeline.prepare()
-if project.config.input.ligand_kind == "small_molecule":
-    workflow = workflow.ligand_topology().protein_topology().assemble_complex()
-else:
-    workflow = workflow.topology()
-
-workflow = workflow.box().solvate()
-workflow = workflow.prepare_ions().add_ions()
-workflow = workflow.prepare_energy_minimization().energy_minimization()
-workflow = workflow.prepare_nvt().nvt_equilibration()
-workflow = workflow.prepare_npt().npt_equilibration()
-workflow = workflow.prepare_production().production()
-workflow = workflow.remove_periodic_jumps().center_trajectory().fit_trajectory()
-workflow = workflow.analyze().thermodynamics().plots().report()
-
+workflow = project.load_pipeline()
 workflow.validate()  # confere contratos e dependências sem executar
+workflow.info()      # mostra a ordem declarada
 execution_report = workflow.run()
 project.show_execution(execution_report)
 ```
+
+Edite `pipeline.py` para incluir, remover ou reordenar etapas. O comando
+`gmxflow plan --project project.toml` exibe essa mesma sequência, e
+`gmxflow run --project project.toml --dry-run` mostra os comandos e arquivos de
+entrada/saída previstos antes de executar.
+
+Steps personalizados podem ser definidos em um módulo do projeto e incluídos
+na mesma declaração:
+
+```python
+from custom_steps import ContactAnalysis
+
+def build_pipeline(project):
+    return project.pipeline.prepare().then(ContactAnalysis, cutoff_nm=0.5)
+```
+
+A classe deve cumprir `Step(Protocol)`. Para que o CLI resolva os arquivos de um
+Step personalizado, declare os caminhos nos `Artifact` de entrada e saída. O
+`dry-run` lista esses artefatos; comandos são mostrados se o Step também expuser
+`commands()` para inspeção.
 
 As APIs e o comando `gmxflow run` usam `work/state.json` para a retomada. Estados
 gravados por versões anteriores não são convertidos; a primeira execução pode

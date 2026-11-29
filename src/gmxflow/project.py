@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+import sys
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -60,6 +63,47 @@ class Project:
     @property
     def pipeline(self) -> PipelineBuilder:
         return PipelineBuilder(self.config, self.root, self.config_path)
+
+    def load_pipeline(self) -> PipelineBuilder:
+        """Load the project's explicit pipeline declaration from Python."""
+        pipeline_path = Path(self.config.pipeline.file).expanduser()
+        if not pipeline_path.is_absolute():
+            pipeline_path = self.root / pipeline_path
+        pipeline_path = pipeline_path.resolve()
+        if not pipeline_path.is_file():
+            raise FileNotFoundError(
+                f"Arquivo de pipeline não encontrado: {pipeline_path}. "
+                "Crie-o ou corrija [pipeline].file em project.toml."
+            )
+
+        module_name = (
+            "_gmxflow_project_pipeline_"
+            + hashlib.sha256(str(pipeline_path).encode("utf-8")).hexdigest()[:16]
+        )
+        module = ModuleType(module_name)
+        module.__file__ = str(pipeline_path)
+        sys.modules[module_name] = module
+        project_root = str(self.root)
+        inserted_root = project_root not in sys.path
+        if inserted_root:
+            sys.path.insert(0, project_root)
+        try:
+            source = pipeline_path.read_bytes()
+            exec(compile(source, str(pipeline_path), "exec"), module.__dict__)
+        except Exception:
+            sys.modules.pop(module_name, None)
+            raise
+        finally:
+            if inserted_root:
+                sys.path.remove(project_root)
+
+        factory = getattr(module, "build_pipeline", None)
+        if not callable(factory):
+            raise TypeError(f"{pipeline_path} deve definir build_pipeline(project)")
+        workflow = factory(self)
+        if not isinstance(workflow, PipelineBuilder):
+            raise TypeError("build_pipeline(project) deve retornar PipelineBuilder")
+        return workflow
 
     def edit_config(self) -> Any:
         """Display the optional notebook form for ``project.toml``."""
@@ -178,6 +222,16 @@ def create_project(
     )
 
     _write_text(project_dir / "project.toml", to_toml(config), force)
+    pipeline_template = files("gmxflow").joinpath("templates", "pipeline.py.j2")
+    _write_text(
+        project_dir / config.pipeline.file,
+        _template_env()
+        .from_string(pipeline_template.read_text(encoding="utf-8"))
+        .render(config=config)
+        .rstrip()
+        + "\n",
+        force,
+    )
     notebook_template = files("gmxflow").joinpath("templates", "project.ipynb")
     _write_text(
         project_dir / "project.ipynb",
@@ -235,7 +289,16 @@ def _render_readme(config: GmxFlowConfig) -> str:
 
 Este projeto contém a configuração e a estrutura de diretórios para uma pipeline de dinâmica molecular com GROMACS.
 
-Para trabalhar no Jupyter, abra `project.ipynb` usando um kernel com `gmxflow` e GROMACS instalados. `project.edit_config()` abre o formulário de `project.toml`. Monte a sequência desejada com `project.pipeline` e execute com `workflow.run()`; `project.show_execution(report)` exibe o status e os logs. `project.show_report()` mostra o relatório no notebook, e a versão HTML para compartilhar fica em `outputs/report.html`. Para limpar artefatos intermediários, use `project.clean()`: por padrão, os templates `.mdp`, as entradas e `outputs/` são preservados.
+Para trabalhar no Jupyter, abra `project.ipynb` usando um kernel com `gmxflow` e GROMACS instalados. A sequência fica declarada em `pipeline.py`, referenciada em `project.toml`, e é a mesma para notebook e CLI. `project.load_pipeline()` carrega essa sequência para inspeção ou execução; `project.show_execution(report)` exibe o status e os logs. `project.edit_config()` abre o formulário de configuração, e `project.show_report()` mostra o relatório no notebook. A versão HTML para compartilhar fica em `outputs/report.html`.
+
+No notebook, carregue e execute a definição compartilhada:
+
+```python
+workflow = project.load_pipeline()
+workflow.info()
+execution_report = workflow.run()
+project.show_execution(execution_report)
+```
 
 Para remover também os templates `.mdp`, use `project.clean(remove_templates=True)`. `project.clean(all_work=True)` remove todo o conteúdo de `work/` e recria sua estrutura; use essa opção apenas quando quiser descartar todos os artefatos de trabalho.
 
@@ -260,6 +323,10 @@ Veja o plano detalhado sem executar GROMACS:
 ```bash
 gmxflow run --project project.toml --dry-run
 ```
+
+Edite `pipeline.py` para incluir, remover ou reordenar etapas. O comando
+`gmxflow plan --project project.toml` mostra a sequência declarada; o notebook
+carrega o mesmo arquivo com `project.load_pipeline()`.
 
 Crie projetos novos com presets iniciais quando necessário:
 
@@ -343,6 +410,7 @@ gmxflow run --project project.toml --dry-run --strict-inputs
 ```text
 .
 ├── project.toml
+├── pipeline.py
 ├── project.ipynb
 ├── .gitignore
 ├── inputs/
@@ -365,6 +433,7 @@ gmxflow run --project project.toml --dry-run --strict-inputs
 ```
 
 - `project.toml`: configuração principal da simulação.
+- `pipeline.py`: declaração única e explícita da sequência de etapas.
 - `project.ipynb`: fluxo guiado para validar, executar e consultar o relatório no Jupyter.
 - `inputs/`: arquivos PDB de entrada.
 - `work/`: arquivos intermediários da pipeline.
@@ -402,6 +471,12 @@ Como `work/` e `outputs/` são artefatos regeneráveis, eles são ignorados pelo
 
 - `name`: nome lógico deste experimento.
 - `description`: descrição curta do objetivo da simulação.
+
+### `[pipeline]`
+
+- `file`: arquivo Python que declara as etapas do projeto. Deve definir
+  `build_pipeline(project)` e retornar a composição criada com `project.pipeline`.
+  O CLI e o notebook carregam essa mesma declaração.
 
 ### `# [paths]`
 

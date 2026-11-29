@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -18,7 +17,7 @@ from gmxflow.analysis import (
     run_sasa_analysis,
     run_thermodynamic_analysis,
 )
-from gmxflow.config import load_config
+from gmxflow.config import GmxFlowConfig, load_config
 from gmxflow.executor import (
     WorkflowExecutionReport,
     WorkflowStepResult,
@@ -35,16 +34,15 @@ from gmxflow.forcefields import (
 from gmxflow.ligand import prepare_ligand as prepare_ligand_files
 from gmxflow.pipeline import (
     GromacsCommandStep,
-    REAL_EXECUTION_STEPS,
     PipelineBuilder,
+    REAL_EXECUTION_STEPS,
     Step,
 )
 from gmxflow.preparation import prepare_complex as prepare_complex_files
-from gmxflow.project import available_templates, create_project
+from gmxflow.project import Project, available_templates, create_project
 from gmxflow.report import generate_report
 from gmxflow.small_molecule import assemble_small_molecule_complex
 from gmxflow.topology import reset_molecules_section
-from gmxflow.project import Project
 from gmxflow.workspace import clean_workspace, ensure_workspace, render_templates
 
 app = typer.Typer(
@@ -53,35 +51,6 @@ app = typer.Typer(
 forcefield_app = typer.Typer(help="Gerencia force fields externos do GROMACS.")
 app.add_typer(forcefield_app, name="forcefield")
 console = Console()
-
-_PIPELINE_APPENDERS: dict[str, Callable[[PipelineBuilder], PipelineBuilder]] = {
-    "prepare": PipelineBuilder.prepare,
-    "topology": PipelineBuilder.topology,
-    "ligand-topology": PipelineBuilder.ligand_topology,
-    "protein-topology": PipelineBuilder.protein_topology,
-    "assemble-complex": PipelineBuilder.assemble_complex,
-    "box": PipelineBuilder.box,
-    "solvate": PipelineBuilder.solvate,
-    "ions-grompp": PipelineBuilder.prepare_ions,
-    "ions": PipelineBuilder.add_ions,
-    "em-grompp": PipelineBuilder.prepare_energy_minimization,
-    "em": PipelineBuilder.energy_minimization,
-    "nvt-grompp": PipelineBuilder.prepare_nvt,
-    "nvt": PipelineBuilder.nvt_equilibration,
-    "npt-grompp": PipelineBuilder.prepare_npt,
-    "npt": PipelineBuilder.npt_equilibration,
-    "production-grompp": PipelineBuilder.prepare_production,
-    "production": PipelineBuilder.production,
-    "pbc-nojump": PipelineBuilder.remove_periodic_jumps,
-    "pbc-center": PipelineBuilder.center_trajectory,
-    "fit": PipelineBuilder.fit_trajectory,
-    "analysis": PipelineBuilder.analyze,
-    "thermodynamics": PipelineBuilder.thermodynamics,
-    "interaction-energy": PipelineBuilder.interaction_energy,
-    "sasa": PipelineBuilder.sasa,
-    "plots": PipelineBuilder.plots,
-    "report": PipelineBuilder.report,
-}
 
 
 @dataclass(frozen=True)
@@ -125,10 +94,10 @@ def forcefield_locate(
         typer.Option(
             "--project-dir", help="Projeto para considerar a cópia legada local."
         ),
-    ] = Path.cwd(),
+    ] = Path("."),
 ) -> None:
     """Mostra qual cópia do force field será usada para um projeto."""
-    location = resolve_forcefield(name, project_dir)
+    location = resolve_forcefield(name, project_dir.expanduser().resolve())
     if location is None:
         console.print(f"Force field não encontrado: {name}")
         raise typer.Exit(code=1)
@@ -179,7 +148,7 @@ def startproject(
             "-d",
             help="Diretório onde o projeto será criado.",
         ),
-    ] = Path.cwd(),
+    ] = Path("."),
     receptor: Annotated[
         str | None,
         typer.Option("--receptor", help="Caminho inicial do PDB do receptor."),
@@ -218,7 +187,7 @@ def startproject(
     try:
         project_dir = create_project(
             name=name,
-            destination=destination,
+            destination=destination.expanduser().resolve(),
             force=force,
             receptor=receptor,
             ligand=ligand,
@@ -230,6 +199,7 @@ def startproject(
         raise typer.BadParameter(str(error)) from error
 
     console.print(f"Projeto criado em: [bold]{project_dir}[/bold]")
+    console.print(f"Pipeline: [bold]{project_dir / 'pipeline.py'}[/bold]")
     console.print(f"Notebook Jupyter: [bold]{project_dir / 'project.ipynb'}[/bold]")
 
 
@@ -240,12 +210,24 @@ def validate(
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
 ) -> None:
-    """Valida o arquivo de configuração TOML."""
-    loaded = load_config(config)
+    """Valida a configuração e a pipeline declarada pelo projeto."""
+    project = Project.open(config)
+    try:
+        steps = project.load_pipeline().validate()
+    except (
+        FileNotFoundError,
+        ImportError,
+        SyntaxError,
+        TypeError,
+        ValueError,
+    ) as error:
+        raise typer.BadParameter(str(error)) from error
+    loaded = project.config
     console.print(f"Configuração válida: [bold]{config.name}[/bold]")
     console.print(f"Caminho: {config}")
     console.print(f"Projeto: {loaded.project.name}")
     console.print(f"Passos de produção: {loaded.simulation.production_steps}")
+    console.print(f"Pipeline válida: {loaded.pipeline.file} ({len(steps)} etapas)")
 
 
 @app.command("list-residues")
@@ -319,32 +301,26 @@ def plan(
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
 ) -> None:
-    """Mostra o plano de execução sem rodar GROMACS."""
-    loaded = load_config(config)
+    """Mostra as etapas declaradas no arquivo de pipeline do projeto."""
+    project = Project.open(config)
+    try:
+        steps = project.load_pipeline().validate()
+    except (
+        FileNotFoundError,
+        ImportError,
+        SyntaxError,
+        TypeError,
+        ValueError,
+    ) as error:
+        raise typer.BadParameter(str(error)) from error
 
-    table = Table(title=f"Plano de execução: {loaded.project.name}")
-    table.add_column("Etapa")
-    table.add_column("Comando principal")
-    table.add_column("Saída esperada")
-
-    rows = [
-        ("Preparação", "gmxflow prepare-complex", "work/prep/complexo.pdb"),
-        ("Topologia", "gmx pdb2gmx", "topo/complexo.gro, topol.top"),
-        ("Caixa", "gmx editconf", "box/box.gro"),
-        ("Solvatação", "gmx solvate", "box/solv.gro"),
-        ("Íons", "gmx genion", "box/ions.gro"),
-        ("Minimização", "gmx grompp + gmx mdrun", "em/em.gro"),
-        ("NVT", "gmx grompp + gmx mdrun", "nvt/nvt.gro"),
-        ("NPT", "gmx grompp + gmx mdrun", "npt/npt.gro"),
-        ("Produção", "gmx grompp + gmx mdrun", "prod/md.xtc"),
-        ("Pós-processamento", "gmx trjconv", "prod/md_fit.xtc"),
-        ("Análises", "gmx rms/rmsf/gyrate/mindist/hbond", "analysis/*.xvg"),
-        ("Figuras", "gmxflow plot-analysis", "analysis/*.png"),
-        ("Relatório", "gmxflow report", "outputs/report.html"),
-    ]
-    for row in rows:
-        table.add_row(*row)
-
+    table = Table(title=f"Pipeline declarada: {project.config.project.name}")
+    table.add_column("Ordem", justify="right")
+    table.add_column("ID da etapa")
+    table.add_column("Descrição")
+    for index, step in enumerate(steps, start=1):
+        table.add_row(str(index), step.id, step.name)
+    console.print(f"Definição: {project.config.pipeline.file}")
     console.print(table)
 
 
@@ -606,7 +582,17 @@ def solvate_system(
         "-o",
         "solv.gro",
     ]
-    completed = subprocess.run(command, text=True, check=False)
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=project_root / "work" / "box",
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise typer.BadParameter(
+            f"Não foi possível executar o GROMACS: {error}"
+        ) from error
     if completed.returncode != 0:
         raise typer.Exit(code=completed.returncode)
 
@@ -651,12 +637,18 @@ def genion_system(
     ]
     if loaded.solvent.neutralize:
         command.append("-neutral")
-    completed = subprocess.run(
-        command,
-        input="SOL\n",
-        text=True,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=project_root / "work" / "box",
+            input="SOL\n",
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise typer.BadParameter(
+            f"Não foi possível executar o GROMACS: {error}"
+        ) from error
     if completed.returncode != 0:
         raise typer.Exit(code=completed.returncode)
 
@@ -802,7 +794,8 @@ def run(
     strict_inputs: Annotated[
         bool,
         typer.Option(
-            "--strict-inputs", help="Falha se os arquivos PDB de entrada não existirem."
+            "--strict-inputs",
+            help="Falha se as entradas externas das etapas selecionadas não existirem.",
         ),
     ] = False,
     from_step: Annotated[
@@ -817,53 +810,55 @@ def run(
     """Executa a pipeline ou mostra o plano detalhado em modo dry-run."""
     config_path = config.expanduser().resolve()
     project = Project.open(config_path)
-    loaded = project.config
 
     try:
-        workflow = _compose_cli_pipeline(project, from_step, until)
-        validated_steps = workflow.validate()
-        if any(not isinstance(step, GromacsCommandStep) for step in validated_steps):
-            raise TypeError("A CLI run aceita somente os Steps internos do projeto")
-        concrete_steps = tuple(
-            step for step in validated_steps if isinstance(step, GromacsCommandStep)
+        workflow = project.load_pipeline().select_steps(
+            from_step=from_step, until=until
         )
+        steps = workflow.validate()
         if strict_inputs:
-            required_inputs = [loaded.input.receptor_pdb]
-            if loaded.input.ligand_kind != "none":
-                required_inputs.append(loaded.input.ligand_pdb)
-            if loaded.input.ligand_kind == "small_molecule":
-                required_inputs.extend(
-                    [loaded.input.ligand_mol2, loaded.input.ligand_str]
-                )
-            for value in required_inputs:
-                path = Path(value).expanduser()
-                if not path.is_absolute():
-                    path = config_path.parent / path
+            for path in _workflow_input_paths(steps, config_path.parent):
                 if not path.is_file():
                     raise FileNotFoundError(
                         f"Arquivo de entrada não encontrado: {path}"
                     )
-    except (FileNotFoundError, ValueError) as error:
+    except (
+        FileNotFoundError,
+        ImportError,
+        SyntaxError,
+        TypeError,
+        ValueError,
+    ) as error:
         raise typer.BadParameter(str(error)) from error
 
-    if not dry_run and any(
-        step.id not in REAL_EXECUTION_STEPS for step in concrete_steps
-    ):
+    blocked_steps = [
+        step.id
+        for step in steps
+        if isinstance(step, GromacsCommandStep) and step.id not in REAL_EXECUTION_STEPS
+    ]
+    if not dry_run and blocked_steps:
         console.print(
-            "Há etapas ainda não liberadas para execução real. Use --dry-run para inspecionar o plano."
+            "Há etapas internas ainda não liberadas para execução real: "
+            + ", ".join(blocked_steps)
+            + ". Use --dry-run para inspecionar o plano."
         )
         raise typer.Exit(code=2)
+
+    declared_file = project.config.pipeline.file
+    step_sequence = " → ".join(step.id for step in steps)
+    console.print(f"Pipeline declarada em [bold]{declared_file}[/bold]")
+    console.print(f"Etapas selecionadas: {step_sequence}")
 
     if dry_run:
         try:
             report = workflow.run(dry_run=True, state_path=Path("work/state.json"))
-        except (FileNotFoundError, RuntimeError, ValueError) as error:
+            _print_workflow_dry_run(report, steps, workflow)
+        except (FileNotFoundError, RuntimeError, TypeError, ValueError) as error:
             raise typer.BadParameter(str(error)) from error
-        _print_workflow_dry_run(report, concrete_steps)
         return
 
-    total_steps = len(concrete_steps) + 1
-    indexes = {step.id: index for index, step in enumerate(concrete_steps, start=1)}
+    total_steps = len(steps) + 1
+    indexes = {step.id: index for index, step in enumerate(steps, start=1)}
 
     def print_step_start(step: Step) -> None:
         index = indexes[step.id]
@@ -894,93 +889,77 @@ def run(
         raise typer.BadParameter(str(error)) from error
 
 
-def _compose_cli_pipeline(
-    project: Project,
-    from_step: str | None,
-    until: str | None,
-) -> PipelineBuilder:
-    """Compose the CLI's default sequence through the public builder methods."""
-    step_ids = ["prepare"]
-    if project.config.input.ligand_kind == "small_molecule":
-        step_ids.extend(["ligand-topology", "protein-topology", "assemble-complex"])
-    else:
-        step_ids.append("topology")
-    step_ids.extend(
-        [
-            "box",
-            "solvate",
-            "ions-grompp",
-            "ions",
-            "em-grompp",
-            "em",
-            "nvt-grompp",
-            "nvt",
-            "npt-grompp",
-            "npt",
-            "production-grompp",
-            "production",
-            "pbc-nojump",
-            "pbc-center",
-            "fit",
-            "analysis",
-            "thermodynamics",
-        ]
-    )
-    if project.config.analysis.interaction_energy:
-        step_ids.append("interaction-energy")
-    if project.config.analysis.sasa:
-        step_ids.append("sasa")
-    step_ids.extend(["plots", "report"])
-
-    try:
-        start = step_ids.index(from_step) if from_step is not None else 0
-        end = step_ids.index(until) + 1 if until is not None else len(step_ids)
-    except ValueError as error:
-        valid = ", ".join(step_ids)
-        missing = (
-            from_step if from_step is not None and from_step not in step_ids else until
-        )
-        raise ValueError(
-            f"Etapa desconhecida: {missing}. Etapas válidas: {valid}"
-        ) from error
-    if start >= end:
-        raise ValueError(
-            "--from-step deve apontar para uma etapa anterior ou igual a --until"
-        )
-
-    workflow = project.pipeline
-    for step_id in step_ids[start:end]:
-        workflow = _PIPELINE_APPENDERS[step_id](workflow)
-    return workflow
-
-
 def _print_workflow_dry_run(
     report: WorkflowExecutionReport,
-    steps: tuple[GromacsCommandStep, ...],
+    steps: tuple[Step, ...],
+    workflow: PipelineBuilder,
 ) -> None:
     console.print("[bold]DRY-RUN: nenhum comando externo será executado[/bold]")
     by_id = {step.id: step for step in steps}
+    commands_by_step: dict[str, list[str]] = {}
+    for item in workflow.commands():
+        commands_by_step.setdefault(item["step"], []).append(item["command"])
     for index, result in enumerate(report.results, start=1):
         step_id = result.step_id
         step = by_id[step_id]
         console.print(f"{index}. [bold]{step_id}[/bold]")
         console.print(f"   Descrição: {step.name}")
-        console.print(f"   Workdir: {step.workdir}")
-        console.print(f"   Comando: {' '.join(step.command)}")
-        if step.stdin is not None:
-            console.print(f"   stdin: {step.stdin!r}")
-        console.print("   Entradas: " + (", ".join(map(str, step.input_paths)) or "-"))
-        console.print("   Saídas: " + (", ".join(map(str, step.output_paths)) or "-"))
+        if isinstance(step, GromacsCommandStep):
+            console.print(f"   Workdir: {step.workdir}")
+            console.print(f"   Comando: {' '.join(step.command)}")
+            if step.stdin is not None:
+                console.print(f"   stdin: {step.stdin!r}")
+            inputs = tuple(map(str, step.input_paths))
+            outputs = tuple(map(str, step.output_paths))
+        else:
+            console.print("   Tipo: Step personalizado")
+            command_lines = commands_by_step.get(step_id, [])
+            if command_lines:
+                for command in command_lines:
+                    console.print(f"   Comando: {command}")
+            else:
+                console.print("   Operação: definida em run(context)")
+            inputs = tuple(artifact.key for artifact in step.inputs)
+            outputs = tuple(artifact.key for artifact in step.outputs)
+        console.print("   Entradas: " + (", ".join(inputs) or "-"))
+        console.print("   Saídas: " + (", ".join(outputs) or "-"))
 
 
-def _resolve_project_path(value: str, project_root: Path) -> Path:
+def _workflow_input_paths(
+    steps: tuple[Step, ...], project_root: Path
+) -> tuple[Path, ...]:
+    """Resolve external inputs for the selected linear Step sequence."""
+    produced = {artifact.key for step in steps for artifact in step.outputs}
+    paths: set[Path] = set()
+    for step in steps:
+        input_paths = (
+            dict(zip((item.key for item in step.inputs), step.input_paths, strict=True))
+            if isinstance(step, GromacsCommandStep)
+            else {}
+        )
+        for artifact in step.inputs:
+            if artifact.key in produced:
+                continue
+            path = input_paths.get(artifact.key, artifact.path)
+            if path is None and Path(artifact.key).is_absolute():
+                path = Path(artifact.key)
+            if path is None:
+                raise ValueError(
+                    f"A entrada externa {artifact.key!r} do Step {step.id!r} "
+                    "precisa declarar Artifact.path para validar caminhos no CLI"
+                )
+            paths.add(_resolve_project_path(path, project_root))
+    return tuple(sorted(paths))
+
+
+def _resolve_project_path(value: str | Path, project_root: Path) -> Path:
     path = Path(value).expanduser()
     if path.is_absolute():
         return path
     return project_root / path
 
 
-def _gmx_command(config) -> str:
+def _gmx_command(config: GmxFlowConfig) -> str:
     if config.mdrun.engine in {"gmx", "gmx_mpi"}:
         return config.mdrun.engine
     return "gmx"

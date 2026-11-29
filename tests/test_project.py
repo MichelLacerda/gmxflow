@@ -49,7 +49,28 @@ def test_domain_project_create_returns_an_open_project_with_notebook(
 
     assert project.config_path == (tmp_path / "created-domain" / "project.toml")
     assert (project.root / "project.ipynb").is_file()
+    assert (project.root / "pipeline.py").is_file()
     assert project.config.input.ligand_kind == "none"
+
+
+def test_project_load_pipeline_uses_declared_file(tmp_path: Path) -> None:
+    project = Project.create("declared-pipeline", tmp_path, ligand_kind="none")
+
+    workflow = project.load_pipeline()
+
+    assert [step.id for step in workflow.validate()][:3] == [
+        "prepare",
+        "topology",
+        "box",
+    ]
+
+
+def test_project_load_pipeline_reports_missing_declaration_file(tmp_path: Path) -> None:
+    project = Project.create("missing-pipeline", tmp_path, ligand_kind="none")
+    project.config.pipeline.file = "missing.py"
+
+    with pytest.raises(FileNotFoundError, match="pipeline não encontrado"):
+        project.load_pipeline()
 
 
 def test_project_notebook_helpers_delegate_to_display_functions(
@@ -391,7 +412,8 @@ def test_example_notebooks_use_the_public_project_pipeline(notebook_path: Path) 
 
     compile(code, str(path), "exec")
     assert "from gmxflow.project import Project" in code
-    assert "project.pipeline.prepare()" in code
+    assert "project.load_pipeline()" in code
+    assert "project.pipeline.prepare()" not in code
     assert "workflow.run()" in code
     assert "run_workflow(" not in code
     assert "project.steps()" not in code
@@ -414,6 +436,7 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
 
     assert project_dir == tmp_path / "mastoparan_dm"
     assert (project_dir / "project.toml").is_file()
+    assert (project_dir / "pipeline.py").is_file()
     assert not (project_dir / "config.toml").exists()
     notebook_path = project_dir / "project.ipynb"
     assert notebook_path.is_file()
@@ -426,22 +449,10 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     compile(notebook_code, str(notebook_path), "exec")
     assert 'Project.open("project.toml")' in notebook_code
     assert "project.edit_config()" in notebook_code
-    assert "project.pipeline.prepare()" in notebook_code
-    assert "workflow.topology()" in notebook_code
-    assert "workflow.ligand_topology()" in notebook_code
-    assert "workflow.interaction_energy()" in notebook_code
-    assert "workflow.sasa()" in notebook_code
-    assert "workflow.plots().report()" in notebook_code
+    assert "project.load_pipeline()" in notebook_code
+    assert "project.pipeline.prepare()" not in notebook_code
     assert " | " not in notebook_code
     assert "project.workflow()" not in notebook_code
-    assert notebook_code.index(
-        "workflow = project.pipeline.prepare()"
-    ) < notebook_code.index(".box()")
-    assert notebook_code.index(".box()") < notebook_code.index(".solvate()")
-    assert notebook_code.index(".solvate()") < notebook_code.index(".production()")
-    assert notebook_code.index(".production()") < notebook_code.index(".analyze()")
-    assert notebook_code.index(".analyze()") < notebook_code.index(".thermodynamics()")
-    assert notebook_code.index(".thermodynamics()") < notebook_code.index(".plots()")
     assert "execution_report = workflow.run()" in notebook_code
     assert "project.show_execution(execution_report)" in notebook_code
     assert "project.show_report()" in notebook_code
@@ -459,6 +470,7 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     assert not (project_dir / "outputs" / ".gitkeep").exists()
 
     config_text = (project_dir / "project.toml").read_text(encoding="utf-8")
+    assert 'file = "pipeline.py"' in config_text
     assert 'name = "mastoparan_dm"' in config_text
     assert 'description = "Simulação de dinâmica molecular com GROMACS"' in config_text
     assert "# [paths]" in config_text
@@ -471,11 +483,12 @@ def test_create_project_writes_expected_files(tmp_path: Path) -> None:
     assert "## Como usar" in readme_text
     assert "## Configuração" in readme_text
     assert "project.show_report()" in readme_text
-    assert "project.pipeline" in readme_text
+    assert "project.load_pipeline()" in readme_text
     assert "workflow.run()" in readme_text
     assert "outputs/report.html" in readme_text
     assert "gmxflow prepare-complex --project project.toml" in readme_text
     assert "gmxflow run --project project.toml --until prepare" in readme_text
+    assert "pipeline.py" in readme_text
     assert "gmxflow clean --project project.toml" in readme_text
     assert "gmxflow render-templates --project project.toml" in readme_text
     assert "gmxflow report --project project.toml" in readme_text

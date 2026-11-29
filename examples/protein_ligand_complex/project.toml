@@ -2,6 +2,9 @@
 name = "protein_ligand_complex"
 description = "Tutorial protein-ligand complex inspirado no fluxo Lemkul/GROMACS"
 
+[pipeline]
+file = "pipeline.py"
+
 # [paths]
 # Uso avançado: por padrão, o gmxflow usa a pasta onde está o project.toml
 # como raiz do projeto. Os arquivos intermediários ficam em ./work e os

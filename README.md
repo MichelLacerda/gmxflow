@@ -1,6 +1,6 @@
 # gmxflow
 
-Ferramenta para preparar, executar e analisar pipelines de dinâmica molecular com GROMACS. Hoje a interface disponível é a CLI; a direção do projeto é priorizar uma API Python simples para uso em Jupyter, mantendo a CLI como opção complementar.
+Ferramenta para preparar, executar e analisar pipelines de dinâmica molecular com GROMACS. Cada projeto declara a sequência de etapas em `pipeline.py`; o notebook Jupyter e a CLI carregam essa mesma definição.
 
 O foco inicial é substituir scripts shell rígidos por uma ferramenta com configuração TOML, geração de projeto, validação, dry-run, execução real, logs e testes automatizados.
 
@@ -355,7 +355,7 @@ gmxflow clean --project mastoparan_dm/project.toml --all-work
 gmxflow run --project example/project.toml
 ```
 
-Esse comando executa a pipeline completa: setup de workspace, preparação, solvatação, íons, minimização, equilíbrios NVT/NPT, produção, pós-processamento `gmx trjconv`, análises para gerar `work/analysis/*.xvg`, figuras `work/analysis/*.png` e relatório em `outputs/`. Se uma etapa já tiver todas as saídas esperadas, ela é registrada como ignorada e o fluxo continua.
+Esse comando executa, na ordem declarada em `pipeline.py`, as etapas de preparação, simulação e análise configuradas para o projeto. Consulte `gmxflow plan --project example/project.toml` para ver essa sequência e `gmxflow run --project example/project.toml --dry-run` para inspecionar comandos, entradas e saídas. Se uma etapa já tiver todas as saídas esperadas, ela é registrada como ignorada e o fluxo continua.
 
 Análises geradas:
 

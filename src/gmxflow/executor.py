@@ -408,7 +408,9 @@ class _WorkflowRunContext:
             raise ValueError(
                 f"Step {self._step.id!r} não declarou output {artifact.key!r}"
             )
-        return self._artifact_paths[artifact.key]
+        path = self._artifact_paths[artifact.key]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     def run_command(
         self,

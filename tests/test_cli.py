@@ -21,8 +21,39 @@ def test_cli_startproject_creates_project(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "Projeto criado em:" in result.output
     assert (tmp_path / "cli_project" / "project.toml").is_file()
+    assert (tmp_path / "cli_project" / "pipeline.py").is_file()
     assert "Notebook Jupyter:" in result.output
     assert (tmp_path / "cli_project" / "project.ipynb").is_file()
+
+
+def test_cli_startproject_resolves_default_destination_at_invocation_time(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, ["startproject", "current_directory"])
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "current_directory" / "project.toml").is_file()
+
+
+def test_forcefield_locate_resolves_default_project_dir_at_invocation_time(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    received: list[Path] = []
+    monkeypatch.setattr(
+        "gmxflow.cli.resolve_forcefield",
+        lambda name, project_dir: (
+            received.append(project_dir)
+            or SimpleNamespace(name=name, source="test", path=tmp_path, gmxlib=None)
+        ),
+    )
+
+    result = CliRunner().invoke(app, ["forcefield", "locate", "custom"])
+
+    assert result.exit_code == 0, result.output
+    assert received == [tmp_path.resolve()]
 
 
 def test_solvate_system_preserves_original_topology(
@@ -45,9 +76,11 @@ def test_solvate_system_preserves_original_topology(
     original_content = original.read_text(encoding="utf-8")
     output_topology = topology_dir / "topol_solvated.top"
     commands: list[list[str]] = []
+    working_directories: list[Path] = []
 
     def fake_subprocess_run(command, **kwargs):
         commands.append(command)
+        working_directories.append(Path(kwargs["cwd"]))
         output_path = Path(command[command.index("-p") + 1])
         output_path.write_text(output_path.read_text(encoding="utf-8") + "; solvated\n")
         return SimpleNamespace(returncode=0)
@@ -69,6 +102,7 @@ def test_solvate_system_preserves_original_topology(
     assert "SOL 4" not in output_topology.read_text(encoding="utf-8")
     assert "; solvated" in output_topology.read_text(encoding="utf-8")
     assert commands[0][commands[0].index("-p") + 1] == str(output_topology)
+    assert working_directories == [project / "work" / "box"]
 
 
 def test_genion_system_preserves_solvated_topology(tmp_path: Path, monkeypatch) -> None:
@@ -87,10 +121,12 @@ def test_genion_system_preserves_solvated_topology(tmp_path: Path, monkeypatch) 
     ionized = topology_dir / "topol_ions.top"
     commands: list[list[str]] = []
     inputs: list[str | None] = []
+    working_directories: list[Path] = []
 
     def fake_subprocess_run(command, *, input=None, **kwargs):
         commands.append(command)
         inputs.append(input)
+        working_directories.append(Path(kwargs["cwd"]))
         output_path = Path(command[command.index("-p") + 1])
         output_path.write_text(output_path.read_text(encoding="utf-8") + "; ions\n")
         return SimpleNamespace(returncode=0)
@@ -114,6 +150,7 @@ def test_genion_system_preserves_solvated_topology(tmp_path: Path, monkeypatch) 
     assert "; ions" in ionized.read_text(encoding="utf-8")
     assert commands[0][commands[0].index("-p") + 1] == str(ionized)
     assert inputs == ["SOL\n"]
+    assert working_directories == [project / "work" / "box"]
 
 
 def test_cli_startproject_accepts_initial_pipeline_options(tmp_path: Path) -> None:
@@ -179,7 +216,25 @@ def test_cli_validate_accepts_generated_config(tmp_path: Path) -> None:
     assert validate_result.exit_code == 0
     assert "project.toml" in validate_result.output
     assert "Projeto: cli_project" in validate_result.output
+    assert "Pipeline válida: pipeline.py (21 etapas)" in validate_result.output
     assert "50000000" in validate_result.output
+
+
+def test_cli_validate_reports_missing_pipeline_file(tmp_path: Path) -> None:
+    runner = CliRunner()
+    created = runner.invoke(
+        app, ["startproject", "missing_pipeline", "--destination", str(tmp_path)]
+    )
+    assert created.exit_code == 0
+    project_dir = tmp_path / "missing_pipeline"
+    (project_dir / "pipeline.py").unlink()
+
+    result = runner.invoke(
+        app, ["validate", "--project", str(project_dir / "project.toml")]
+    )
+
+    assert result.exit_code != 0
+    assert "Arquivo de pipeline não encontrado" in result.output
 
 
 def test_cli_validate_rejects_renamed_config_option(tmp_path: Path) -> None:
@@ -269,12 +324,63 @@ def test_cli_run_dry_run_prints_pipeline_without_executing(tmp_path: Path) -> No
 
     assert result.exit_code == 0
     assert "DRY-RUN" in result.output
+    assert "Pipeline declarada em pipeline.py" in result.output
+    assert "Etapas selecionadas: prepare → topology → box" in result.output
     assert "gmxflow prepare-complex" in result.output
     assert "gmx pdb2gmx" in result.output
     assert "gmx mdrun" in result.output
     assert "depende de:" not in result.output
     assert not (config_path.parent / "work" / "state.json").exists()
     assert not (config_path.parent / "work" / "logs" / "01_prepare.log").exists()
+
+
+def test_cli_runs_and_inspects_custom_steps_from_project_pipeline(
+    tmp_path: Path,
+) -> None:
+    runner = CliRunner()
+    created = runner.invoke(
+        app, ["startproject", "custom_project", "--destination", str(tmp_path)]
+    )
+    assert created.exit_code == 0
+    project_dir = tmp_path / "custom_project"
+    (project_dir / "custom_step.py").write_text(
+        "from pathlib import Path\n"
+        "from gmxflow.pipeline import Artifact\n"
+        "OUTPUT = Artifact('contact-results', 'txt', Path('outputs/contacts.txt'))\n"
+        "class ContactAnalysis:\n"
+        "    def __init__(self, cutoff_nm=0.4):\n"
+        "        self.id, self.name = 'contact-analysis', 'Contact analysis'\n"
+        "        self.inputs, self.outputs = (), (OUTPUT,)\n"
+        "        self.version, self.state = '1', {'cutoff_nm': cutoff_nm}\n"
+        "    def run(self, context):\n"
+        "        context.output_path(OUTPUT).write_text(str(self.state['cutoff_nm']))\n",
+        encoding="utf-8",
+    )
+    (project_dir / "pipeline.py").write_text(
+        "from custom_step import ContactAnalysis\n"
+        "def build_pipeline(project):\n"
+        "    return project.pipeline.then(ContactAnalysis, cutoff_nm=0.5)\n",
+        encoding="utf-8",
+    )
+    config_path = project_dir / "project.toml"
+
+    dry_run = runner.invoke(
+        app,
+        ["run", "--project", str(config_path), "--dry-run", "--strict-inputs"],
+    )
+
+    assert dry_run.exit_code == 0, dry_run.output
+    assert "Etapas selecionadas: contact-analysis" in dry_run.output
+    assert "Tipo: Step personalizado" in dry_run.output
+    assert "Operação: definida em run(context)" in dry_run.output
+    assert "contact-results" in dry_run.output
+    assert not (project_dir / "outputs" / "contacts.txt").exists()
+
+    executed = runner.invoke(app, ["run", "--project", str(config_path)])
+
+    assert executed.exit_code == 0, executed.output
+    assert "Etapa concluída: contact-analysis" in executed.output
+    assert (project_dir / "outputs" / "contacts.txt").read_text() == "0.5"
 
 
 def test_cli_run_without_until_executes_full_pipeline(
@@ -340,6 +446,32 @@ def test_cli_run_without_until_executes_full_pipeline(
         "report",
     ]
     assert "Etapa concluída: report" in result.output
+
+
+def test_cli_plan_uses_declared_pipeline_instead_of_a_fixed_recipe(
+    tmp_path: Path,
+) -> None:
+    runner = CliRunner()
+    created = runner.invoke(
+        app, ["startproject", "custom_plan", "--destination", str(tmp_path)]
+    )
+    assert created.exit_code == 0
+    project_dir = tmp_path / "custom_plan"
+    (project_dir / "pipeline.py").write_text(
+        "def build_pipeline(project):\n"
+        "    return project.pipeline.prepare().report()\n",
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app, ["plan", "--project", str(project_dir / "project.toml")]
+    )
+
+    assert result.exit_code == 0
+    assert "Pipeline declarada: custom_plan" in result.output
+    assert "prepare" in result.output
+    assert "report" in result.output
+    assert "topology" not in result.output
 
 
 def test_cli_run_until_analysis_is_allowed(tmp_path: Path, monkeypatch) -> None:
@@ -466,14 +598,20 @@ def test_cli_run_strict_inputs_requires_small_molecule_parameters(
     runner = CliRunner()
     created = runner.invoke(
         app,
-        ["startproject", "ligand_project", "--destination", str(tmp_path)],
+        [
+            "startproject",
+            "ligand_project",
+            "--destination",
+            str(tmp_path),
+            "--ligand-kind",
+            "small_molecule",
+        ],
     )
     assert created.exit_code == 0
 
     project_dir = tmp_path / "ligand_project"
     config_path = project_dir / "project.toml"
     project = Project.open(config_path)
-    project.config.input.ligand_kind = "small_molecule"
     project.config.input.ligand_mol2 = "inputs/ligand.mol2"
     project.config.input.ligand_str = "inputs/ligand.str"
     (project_dir / "inputs" / "receptor.pdb").write_text("ATOM\n", encoding="utf-8")

@@ -2,6 +2,9 @@
 name = "smoke_peptide_complex"
 description = "Exemplo mínimo para testar executor e logs do gmxflow"
 
+[pipeline]
+file = "pipeline.py"
+
 [input]
 receptor_pdb = "inputs/receptor.pdb"
 ligand_pdb = "inputs/ligand.pdb"

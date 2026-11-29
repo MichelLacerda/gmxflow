@@ -24,6 +24,11 @@ if TYPE_CHECKING:
 _SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("project", "Projeto", "Nome e descrição do projeto."),
     (
+        "pipeline",
+        "Pipeline",
+        "Arquivo Python que declara as etapas usadas pelo notebook e pelo CLI.",
+    ),
+    (
         "input",
         "Estrutura e sistema molecular",
         "Informe os arquivos de entrada e o tipo de sistema. Caminhos relativos são resolvidos a partir da pasta do projeto.",
@@ -49,6 +54,7 @@ _SECTIONS: tuple[tuple[str, str, str], ...] = (
 _LABELS = {
     "project.name": "Nome",
     "project.description": "Descrição",
+    "pipeline.file": "Arquivo da pipeline",
     "input.receptor_pdb": "Arquivo PDB do receptor",
     "input.ligand_pdb": "Arquivo PDB do ligante",
     "input.ligand_kind": "Tipo de sistema",

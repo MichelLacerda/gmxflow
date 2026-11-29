@@ -2,6 +2,9 @@
 name = "lysozyme_in_water"
 description = "Lisozima em água, baseada no tutorial introdutório do GROMACS"
 
+[pipeline]
+file = "pipeline.py"
+
 # [paths]
 # Uso avançado: por padrão, o gmxflow usa a pasta onde está o project.toml
 # como raiz do projeto. Os arquivos intermediários ficam em ./work e os

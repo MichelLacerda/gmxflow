@@ -19,6 +19,10 @@ class ProjectConfig(BaseModel):
     description: str = "Simulação de dinâmica molecular com GROMACS"
 
 
+class PipelineConfig(BaseModel):
+    file: str = Field(default="pipeline.py", min_length=1)
+
+
 class InputConfig(BaseModel):
     receptor_pdb: str = "inputs/receptor.pdb"
     ligand_pdb: str = "inputs/ligante.pdb"
@@ -34,7 +38,9 @@ class InputConfig(BaseModel):
     def normalize_remove_resnames(cls, values: list[str]) -> list[str]:
         normalized = [value.strip().upper() for value in values]
         if any(not value or len(value) > 4 for value in normalized):
-            raise ValueError("input.remove_resnames deve conter nomes de resíduo válidos.")
+            raise ValueError(
+                "input.remove_resnames deve conter nomes de resíduo válidos."
+            )
         return list(dict.fromkeys(normalized))
 
 
@@ -119,6 +125,7 @@ class PlotsConfig(BaseModel):
 
 class GmxFlowConfig(BaseModel):
     project: ProjectConfig = Field(default_factory=ProjectConfig)
+    pipeline: PipelineConfig = Field(default_factory=PipelineConfig)
     input: InputConfig = Field(default_factory=InputConfig)
     force_field: ForceFieldConfig = Field(default_factory=ForceFieldConfig)
     box: BoxConfig = Field(default_factory=BoxConfig)
