@@ -606,6 +606,10 @@ def solvate_system(
             "--topology-input", help="Topologia usada como base para solvatação."
         ),
     ] = Path("work/topo/topol.top"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Normaliza a topologia e adiciona solvente."""
     loaded = _load_config(config)
@@ -614,7 +618,18 @@ def solvate_system(
     source_topology = _resolve_project_path(str(topology_input), project_root)
     output_topology = _resolve_project_path(str(topology_output), project_root)
 
-    _copy_topology_for_cli(source_topology, output_topology)
+    box_coordinates = project_root / "work" / "box" / "box.gro"
+    if not box_coordinates.is_file():
+        raise typer.BadParameter(
+            f"Caixa não encontrada: {box_coordinates}. "
+            "Execute as etapas anteriores da pipeline primeiro."
+        )
+    _copy_topology_for_cli(
+        source_topology,
+        output_topology,
+        generated_outputs=(project_root / "work" / "box" / "solv.gro",),
+        force=force,
+    )
     try:
         reset_molecules_section(
             output_topology,
@@ -655,20 +670,41 @@ def solvate_system(
 
 @app.command("genion-system", hidden=True)
 def genion_system(
-    topology_input: Annotated[Path, typer.Option("--topology-input")],
-    topology_output: Annotated[Path, typer.Option("--topology-output")],
+    topology_input: Annotated[
+        Path,
+        typer.Option("--topology-input", help="Topologia solvatada de entrada."),
+    ],
+    topology_output: Annotated[
+        Path,
+        typer.Option("--topology-output", help="Nova topologia com íons."),
+    ],
     config: Annotated[
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
-    """Add ions while keeping the solvated topology unchanged."""
+    """Adiciona íons preservando a topologia solvatada original."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
     project_root = config_path.parent
     source_topology = _resolve_project_path(str(topology_input), project_root)
     output_topology = _resolve_project_path(str(topology_output), project_root)
-    _copy_topology_for_cli(source_topology, output_topology)
+    ions_input = project_root / "work" / "box" / "ions.tpr"
+    if not ions_input.is_file():
+        raise typer.BadParameter(
+            f"Entrada de íons não encontrada: {ions_input}. "
+            "Execute primeiro a etapa ions-grompp da pipeline."
+        )
+    _copy_topology_for_cli(
+        source_topology,
+        output_topology,
+        generated_outputs=(project_root / "work" / "box" / "ions.gro",),
+        force=force,
+    )
     command = [
         gmx_executable(loaded),
         "genion",
@@ -1020,13 +1056,39 @@ def _resolve_project_path(value: str | Path, project_root: Path) -> Path:
     return project_root / path
 
 
-def _copy_topology_for_cli(source: Path, destination: Path) -> None:
+def _copy_topology_for_cli(
+    source: Path,
+    destination: Path,
+    *,
+    generated_outputs: tuple[Path, ...] = (),
+    force: bool = False,
+) -> None:
     """Copy an input topology to a distinct output path with CLI-friendly errors."""
     if not source.is_file():
         raise typer.BadParameter(f"Topologia de entrada não encontrada: {source}")
     if destination.resolve() == source.resolve():
         raise typer.BadParameter(
             "A topologia de saída deve ser diferente da topologia de entrada."
+        )
+    reserved_outputs = {path.resolve() for path in generated_outputs}
+    if destination.resolve() in reserved_outputs:
+        raise typer.BadParameter(
+            "O caminho da topologia de saída coincide com um arquivo de coordenadas "
+            "gerado pelo GROMACS. Escolha outro --topology-output."
+        )
+    if source.resolve() in reserved_outputs:
+        raise typer.BadParameter(
+            "O caminho da topologia de entrada coincide com um arquivo de coordenadas "
+            "gerado pelo GROMACS. Verifique --topology-input."
+        )
+    existing = [
+        path for path in (destination, *generated_outputs) if path.exists()
+    ]
+    if existing and not force:
+        paths = "\n".join(f"- {path}" for path in existing)
+        raise typer.BadParameter(
+            "Arquivos de saída já existem; nada foi sobrescrito.\n"
+            f"{paths}\nUse --force para regenerá-los."
         )
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)

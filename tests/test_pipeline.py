@@ -651,6 +651,7 @@ def test_solvate_uses_internal_topology_reset_command(tmp_path: Path) -> None:
         str(tmp_path.resolve() / "work" / "topo" / "topol.top"),
         "--topology-output",
         str(tmp_path.resolve() / "work" / "topo" / "topol_solvated.top"),
+        "--force",
     ]
     assert solvate.inputs == [
         tmp_path.resolve() / "work" / "box" / "box.gro",
@@ -686,6 +687,7 @@ def test_ions_create_a_new_topology_version(tmp_path: Path) -> None:
         str(solvated_topology),
         "--topology-output",
         str(ionized_topology),
+        "--force",
     ]
     assert ions.inputs == [root / "work" / "box" / "ions.tpr", solvated_topology]
     assert ions.outputs == [root / "work" / "box" / "ions.gro", ionized_topology]

@@ -74,6 +74,7 @@ def test_solvate_system_preserves_original_topology(
         encoding="utf-8",
     )
     original_content = original.read_text(encoding="utf-8")
+    (project / "work" / "box" / "box.gro").write_text("box", encoding="utf-8")
     output_topology = topology_dir / "topol_solvated.top"
     commands: list[list[str]] = []
     working_directories: list[Path] = []
@@ -118,6 +119,7 @@ def test_genion_system_preserves_solvated_topology(tmp_path: Path, monkeypatch) 
     solvated = topology_dir / "topol_solvated.top"
     solvated.write_text("[ molecules ]\nProtein 1\nSOL 25\n", encoding="utf-8")
     solvated_content = solvated.read_text(encoding="utf-8")
+    (project / "work" / "box" / "ions.tpr").write_text("tpr", encoding="utf-8")
     ionized = topology_dir / "topol_ions.top"
     commands: list[list[str]] = []
     inputs: list[str | None] = []
