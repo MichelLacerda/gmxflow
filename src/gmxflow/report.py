@@ -239,10 +239,57 @@ REPORT_SECTIONS = [
 ]
 
 
-def generate_report(config: GmxFlowConfig, project_root: Path) -> ReportResult:
+def generate_report(
+    config: GmxFlowConfig, project_root: Path, force: bool = False
+) -> ReportResult:
     project_root = project_root.expanduser().resolve()
     analysis_dir = project_root / "work" / "analysis"
     output_dir = project_root / "outputs"
+    figure_names = (
+        [
+            "rmsd_bb.png",
+            "rmsd_reference.png",
+            "rmsf.png",
+            "rg.png",
+            "em_potential.png",
+            "nvt_temperature.png",
+            "npt_pressure.png",
+            "npt_density.png",
+        ]
+        if config.input.ligand_kind == "none"
+        else PLOTS
+    )
+    expected_outputs = [
+        output_dir / "summary.json",
+        output_dir / "summary.txt",
+        output_dir / "report.html",
+        *(
+            output_dir / "figures" / name
+            for name in figure_names
+            if (analysis_dir / name).is_file()
+        ),
+        *(
+            output_dir / "data" / name
+            for name in DATA_FILES
+            if (analysis_dir / name).is_file()
+        ),
+    ]
+    state = _load_state(project_root / "work" / "state.json")
+    raw_steps = state.get("steps", {})
+    if isinstance(raw_steps, dict):
+        for raw_step in raw_steps.values():
+            if not isinstance(raw_step, dict):
+                continue
+            raw_log_path = raw_step.get("log_path")
+            if isinstance(raw_log_path, str) and Path(raw_log_path).is_file():
+                expected_outputs.append(output_dir / "logs" / Path(raw_log_path).name)
+    existing_outputs = [path for path in expected_outputs if path.exists()]
+    if existing_outputs and not force:
+        paths = "\n".join(f"- {path}" for path in existing_outputs)
+        raise FileExistsError(
+            "Arquivos publicados pelo relatório já existem; nada foi sobrescrito.\n"
+            f"{paths}\nUse --force para regenerá-los."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     summaries = _summaries(analysis_dir)
@@ -250,20 +297,7 @@ def generate_report(config: GmxFlowConfig, project_root: Path) -> ReportResult:
     figures = _publish_files(
         source_dir=analysis_dir,
         output_dir=output_dir / "figures",
-        names=(
-            [
-                "rmsd_bb.png",
-                "rmsd_reference.png",
-                "rmsf.png",
-                "rg.png",
-                "em_potential.png",
-                "nvt_temperature.png",
-                "npt_pressure.png",
-                "npt_density.png",
-            ]
-            if config.input.ligand_kind == "none"
-            else PLOTS
-        ),
+        names=figure_names,
     )
     data_files = _publish_files(
         source_dir=analysis_dir,

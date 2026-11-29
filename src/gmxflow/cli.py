@@ -854,6 +854,10 @@ def plot_analysis(
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Gera figuras PNG a partir dos arquivos .xvg de análise."""
     from gmxflow.plots import generate_analysis_plots
@@ -862,7 +866,9 @@ def plot_analysis(
     config_path = config.expanduser().resolve()
 
     try:
-        results = generate_analysis_plots(loaded, project_root=config_path.parent)
+        results = generate_analysis_plots(
+            loaded, project_root=config_path.parent, force=force
+        )
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(f"Não foi possível gerar as figuras: {error}") from error
     if not results:
@@ -882,13 +888,17 @@ def report(
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Gera relatório consolidado em outputs/."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
-        result = generate_report(loaded, project_root=config_path.parent)
+        result = generate_report(loaded, project_root=config_path.parent, force=force)
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(f"Não foi possível gerar o relatório: {error}") from error
     console.print(f"Resumo JSON: [bold]{result.summary_json}[/bold]")

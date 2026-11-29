@@ -26,14 +26,29 @@ class PlotResult(BaseModel):
 def generate_analysis_plots(
     config: GmxFlowConfig,
     project_root: Path,
+    force: bool = False,
 ) -> list[PlotResult]:
-    results: list[PlotResult] = []
     analysis = project_root.expanduser().resolve() / "work" / "analysis"
-    for name, figure in create_analysis_figures(config, project_root):
-        output = analysis / f"{name}.png"
-        figure.savefig(output, dpi=150, bbox_inches="tight")
-        plt.close(figure)
-        results.append(PlotResult(name=name, output_path=output))
+    figures = create_analysis_figures(config, project_root)
+    output_paths = tuple(analysis / f"{name}.png" for name, _ in figures)
+    existing = [path for path in output_paths if path.exists()]
+    if existing and not force:
+        for _, figure in figures:
+            plt.close(figure)
+        paths = "\n".join(f"- {path}" for path in existing)
+        raise FileExistsError(
+            "Figuras de análise já existem; nada foi sobrescrito.\n"
+            f"{paths}\nUse --force para regenerá-las."
+        )
+
+    results: list[PlotResult] = []
+    try:
+        for (name, figure), output in zip(figures, output_paths, strict=True):
+            figure.savefig(output, dpi=150, bbox_inches="tight")
+            results.append(PlotResult(name=name, output_path=output))
+    finally:
+        for _, figure in figures:
+            plt.close(figure)
     return results
 
 

@@ -979,6 +979,7 @@ def test_plots_step_uses_analysis_outputs(tmp_path: Path) -> None:
         "plot-analysis",
         "--project",
         str(config_path.resolve()),
+        "--force",
     ]
     assert plots.inputs == [
         tmp_path.resolve() / "work" / "analysis" / "rmsd_backbone.xvg",
@@ -1023,6 +1024,7 @@ def test_report_step_uses_analysis_outputs_and_plots(tmp_path: Path) -> None:
         "report",
         "--project",
         str(config_path.resolve()),
+        "--force",
     ]
     assert report.workdir == tmp_path.resolve() / "outputs"
     assert report.inputs == [
