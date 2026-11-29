@@ -20,13 +20,16 @@ class AnalysisCommandResult(BaseModel):
 
 
 def run_analysis(
-    config: GmxFlowConfig, project_root: Path
+    config: GmxFlowConfig, project_root: Path, force: bool = False
 ) -> list[AnalysisCommandResult]:
     project_root = project_root.expanduser().resolve()
     work_dir = project_root / "work"
     prod = work_dir / "prod"
     prep = work_dir / "prep"
     analysis = work_dir / "analysis"
+    _ensure_analysis_outputs_available(
+        _analysis_output_paths(config, analysis), force=force
+    )
     analysis.mkdir(parents=True, exist_ok=True)
 
     gmx = gmx_executable(config)
@@ -201,12 +204,22 @@ def run_analysis(
 
 
 def run_thermodynamic_analysis(
-    config: GmxFlowConfig, project_root: Path
+    config: GmxFlowConfig, project_root: Path, force: bool = False
 ) -> list[AnalysisCommandResult]:
     """Extract selected thermodynamic observables from EM, NVT, and NPT energy files."""
     project_root = project_root.expanduser().resolve()
     work_dir = project_root / "work"
     analysis = work_dir / "analysis"
+    outputs = tuple(
+        analysis / f"{name}.xvg"
+        for name in (
+            "em_potential",
+            "nvt_temperature",
+            "npt_pressure",
+            "npt_density",
+        )
+    )
+    _ensure_analysis_outputs_available(outputs, force=force)
     analysis.mkdir(parents=True, exist_ok=True)
     gmx = gmx_executable(config)
     requests = (
@@ -358,12 +371,23 @@ def _run_protein_only_analysis(
 def run_interaction_energy(
     config: GmxFlowConfig,
     project_root: Path,
+    force: bool = False,
 ) -> list[AnalysisCommandResult]:
     project_root = project_root.expanduser().resolve()
     work_dir = project_root / "work"
     prod = work_dir / "prod"
     topo = work_dir / "topo"
     analysis = work_dir / "analysis"
+    outputs = tuple(
+        analysis / name
+        for name in (
+            "interaction.tpr",
+            "interaction.edr",
+            "interaction.log",
+            "interaction_energy.xvg",
+        )
+    )
+    _ensure_analysis_outputs_available(outputs, force=force)
     analysis.mkdir(parents=True, exist_ok=True)
 
     gmx = gmx_executable(config)
@@ -431,11 +455,22 @@ def run_interaction_energy(
 def run_sasa_analysis(
     config: GmxFlowConfig,
     project_root: Path,
+    force: bool = False,
 ) -> list[AnalysisCommandResult]:
     project_root = project_root.expanduser().resolve()
     work_dir = project_root / "work"
     prod = work_dir / "prod"
     analysis = work_dir / "analysis"
+    outputs = tuple(
+        analysis / name
+        for name in (
+            "sasa_receptor.xvg",
+            "sasa_ligante.xvg",
+            "sasa_complexo.xvg",
+            "bsa.xvg",
+        )
+    )
+    _ensure_analysis_outputs_available(outputs, force=force)
     analysis.mkdir(parents=True, exist_ok=True)
 
     gmx = gmx_executable(config)
@@ -531,6 +566,43 @@ def _run_analysis_command(
             f"{completed.stderr.strip()}"
         )
     return result
+
+
+def _analysis_output_paths(config: GmxFlowConfig, analysis: Path) -> tuple[Path, ...]:
+    if config.input.ligand_kind == "none":
+        names = [
+            "rmsd_backbone.xvg",
+            "rmsd_reference.xvg",
+            "rmsf_residuos.xvg",
+            "gyrate.xvg",
+        ]
+    else:
+        names = [
+            "lig.ndx",
+            "rmsd_backbone.xvg",
+            "rmsd_ligante.xvg",
+            "rmsf_residuos.xvg",
+            "gyrate.xvg",
+            "mindist.xvg",
+            "numcont.xvg",
+            "hbond.xvg",
+            "hbond.ndx",
+        ]
+    if config.analysis.catalytic_residues.strip():
+        names.extend(("catalytic_distance.xvg", "catalytic_occupancy.xvg"))
+    return tuple(analysis / name for name in names)
+
+
+def _ensure_analysis_outputs_available(
+    outputs: tuple[Path, ...], *, force: bool
+) -> None:
+    existing = [path for path in outputs if path.exists()]
+    if existing and not force:
+        paths = "\n".join(f"- {path}" for path in existing)
+        raise FileExistsError(
+            "Arquivos de análise já existem; nada foi sobrescrito.\n"
+            f"{paths}\nUse --force para regenerá-los."
+        )
 
 
 def _write_bsa_xvg(

@@ -325,6 +325,7 @@ def test_pipeline_adds_thermodynamic_extraction_step(tmp_path: Path) -> None:
         "thermodynamics",
         "--project",
         str((tmp_path / "project.toml").resolve()),
+        "--force",
     ]
     assert [path.name for path in thermodynamics.inputs] == [
         "em.edr",
@@ -943,6 +944,7 @@ def test_analysis_step_uses_explicit_config_path(tmp_path: Path) -> None:
         "analyze",
         "--project",
         str(config_path.resolve()),
+        "--force",
     ]
     assert analysis.inputs == [
         tmp_path.resolve() / "work" / "prod" / "md.tpr",
@@ -1073,6 +1075,7 @@ def test_pipeline_adds_interaction_energy_when_enabled(tmp_path: Path) -> None:
         "interaction-energy",
         "--project",
         str(config_path.resolve()),
+        "--force",
     ]
     assert interaction.inputs == [
         tmp_path.resolve() / "work" / "analysis" / "rerun.mdp",
@@ -1105,7 +1108,13 @@ def test_pipeline_adds_sasa_when_enabled(tmp_path: Path) -> None:
 
     assert names[names.index("analysis") + 1] == "thermodynamics"
     assert names[names.index("thermodynamics") + 1] == "sasa"
-    assert sasa.command == ["gmxflow", "sasa", "--project", str(config_path.resolve())]
+    assert sasa.command == [
+        "gmxflow",
+        "sasa",
+        "--project",
+        str(config_path.resolve()),
+        "--force",
+    ]
     assert sasa.inputs == [
         tmp_path.resolve() / "work" / "analysis" / "lig.ndx",
         tmp_path.resolve() / "work" / "prod" / "md.tpr",

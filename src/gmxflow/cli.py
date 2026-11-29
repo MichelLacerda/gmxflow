@@ -745,13 +745,17 @@ def analyze(
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Executa análises principais sobre a trajetória alinhada."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
-        results = run_analysis(loaded, project_root=config_path.parent)
+        results = run_analysis(loaded, project_root=config_path.parent, force=force)
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
@@ -767,13 +771,19 @@ def interaction_energy(
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Calcula energia aproximada de interação receptor-ligante por rerun."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
-        results = run_interaction_energy(loaded, project_root=config_path.parent)
+        results = run_interaction_energy(
+            loaded, project_root=config_path.parent, force=force
+        )
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
@@ -789,13 +799,19 @@ def thermodynamics(
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Extrai energia potencial, temperatura, pressão e densidade."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
-        results = run_thermodynamic_analysis(loaded, project_root=config_path.parent)
+        results = run_thermodynamic_analysis(
+            loaded, project_root=config_path.parent, force=force
+        )
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
@@ -812,13 +828,17 @@ def sasa(
         Path,
         typer.Option("--project", "-p", help="Arquivo project.toml do projeto."),
     ] = Path("project.toml"),
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Permite regenerar arquivos existentes."),
+    ] = False,
 ) -> None:
     """Calcula SASA e BSA aproximado para receptor-ligante."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
     try:
-        results = run_sasa_analysis(loaded, project_root=config_path.parent)
+        results = run_sasa_analysis(loaded, project_root=config_path.parent, force=force)
     except (OSError, RuntimeError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 

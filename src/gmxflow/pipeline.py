@@ -924,6 +924,7 @@ class AnalyzeTrajectoryStep(GromacsCommandStep):
                 "analyze",
                 "--project",
                 str(config_path.expanduser().resolve()),
+                "--force",
             ),
             workdir=analysis,
             input_paths=tuple(input_paths),
@@ -957,6 +958,7 @@ class ThermodynamicsStep(GromacsCommandStep):
                 "thermodynamics",
                 "--project",
                 str(config_path.expanduser().resolve()),
+                "--force",
             ),
             workdir=analysis,
             input_paths=(
@@ -994,6 +996,7 @@ class InteractionEnergyStep(GromacsCommandStep):
                 "interaction-energy",
                 "--project",
                 str(config_path.expanduser().resolve()),
+                "--force",
             ),
             workdir=analysis,
             input_paths=(
@@ -1037,6 +1040,7 @@ class SasaStep(GromacsCommandStep):
                 "sasa",
                 "--project",
                 str(config_path.expanduser().resolve()),
+                "--force",
             ),
             workdir=analysis,
             input_paths=(
