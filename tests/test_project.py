@@ -4,6 +4,11 @@ from pathlib import Path
 import pytest
 
 from gmxflow.config import default_config
+from gmxflow.executor import (
+    WorkflowExecutionReport,
+    WorkflowStepResult,
+    WorkflowStepStatus,
+)
 from gmxflow.project import (
     Project,
     available_templates,
@@ -45,6 +50,66 @@ def test_domain_project_create_returns_an_open_project_with_notebook(
     assert project.config_path == (tmp_path / "created-domain" / "project.toml")
     assert (project.root / "project.ipynb").is_file()
     assert project.config.input.ligand_kind == "none"
+
+
+def test_project_notebook_helpers_delegate_to_display_functions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.open(
+        create_project("notebook-helpers", tmp_path) / "project.toml"
+    )
+    shown_reports: list[tuple[Path, object]] = []
+    edited_projects: list[Project] = []
+    shown_executions: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        "gmxflow.notebook.show_report",
+        lambda root, config: shown_reports.append((root, config)),
+    )
+    monkeypatch.setattr(
+        "gmxflow.notebook_config.edit_project_config", edited_projects.append
+    )
+    monkeypatch.setattr("gmxflow.notebook.show_execution", shown_executions.append)
+    step_result = WorkflowStepResult(
+        step_id="prepare",
+        status=WorkflowStepStatus.SUCCEEDED,
+        log_path=project.root / "work" / "logs" / "prepare.log",
+    )
+    execution_report = WorkflowExecutionReport(
+        results=(step_result,), dependencies={}, artifact_paths={}
+    )
+
+    project.show_report()
+    project.edit_config()
+    project.show_execution(execution_report)
+
+    assert shown_reports == [(project.root, project.config)]
+    assert edited_projects == [project]
+    assert shown_executions == [(step_result,)]
+
+
+def test_project_clean_preserves_inputs_outputs_and_templates(tmp_path: Path) -> None:
+    project_dir = create_project("clean-domain", tmp_path)
+    project = Project.open(project_dir / "project.toml")
+    input_file = project_dir / "inputs" / "receptor.pdb"
+    input_file.write_text("ATOM\n", encoding="utf-8")
+    report = project_dir / "outputs" / "report.html"
+    report.write_text("<html></html>", encoding="utf-8")
+    artifact = project_dir / "work" / "ligand" / "ligand.itp"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text("; generated\n", encoding="utf-8")
+    template = project_dir / "work" / "prod" / "md.mdp"
+    template.parent.mkdir(parents=True, exist_ok=True)
+    template.write_text("nsteps = 10\n", encoding="utf-8")
+
+    result = project.clean()
+
+    assert artifact in result.removed_paths
+    assert not artifact.exists()
+    assert template in result.preserved_paths
+    assert template.is_file()
+    assert input_file.is_file()
+    assert report.is_file()
+    assert project.config_path.is_file()
 
 
 def test_pipeline_chaining_is_lazy_ordered_and_immutable(
@@ -328,7 +393,7 @@ def test_example_notebooks_use_the_public_project_pipeline(notebook_path: Path) 
     assert "from gmxflow.project import Project" in code
     assert "project.pipeline.prepare()" in code
     assert "workflow.run()" in code
-    assert "project.run_workflow" not in code
+    assert "run_workflow(" not in code
     assert "project.steps()" not in code
 
 

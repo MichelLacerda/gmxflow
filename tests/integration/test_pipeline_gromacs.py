@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from gmxflow.api import GmxFlowProject
 from gmxflow.executor import WorkflowStepStatus
+from gmxflow.project import Project
 
 
 @pytest.mark.gromacs
@@ -16,11 +16,7 @@ def test_smoke_project_runs_and_resumes_in_an_isolated_copy(
     if shutil.which("gmx") is None:
         pytest.skip("GROMACS executable 'gmx' is not available on PATH")
 
-    example = (
-        Path(__file__).resolve().parents[2]
-        / "examples"
-        / "smoke_peptide_complex"
-    )
+    example = Path(__file__).resolve().parents[2] / "examples" / "smoke_peptide_complex"
     source_snapshot = {
         path.relative_to(example): (path.stat().st_size, path.stat().st_mtime_ns)
         for path in example.rglob("*")
@@ -32,14 +28,35 @@ def test_smoke_project_runs_and_resumes_in_an_isolated_copy(
         project_dir,
         ignore=shutil.ignore_patterns("work", "outputs"),
     )
-    project = GmxFlowProject.open(project_dir / "project.toml")
+    project = Project.open(project_dir / "project.toml")
+    if project.config.simulation.profile != "smoke":
+        pytest.skip("O teste de integração exige o perfil smoke")
 
-    steps = project.steps()
-    workflow = steps["prepare"]
-    for step in tuple(steps.values())[1:]:
-        workflow = workflow | step
-    first_run = project.run_workflow(workflow)
-    second_run = project.run_workflow(workflow)
+    workflow = (
+        project.pipeline.prepare()
+        .topology()
+        .box()
+        .solvate()
+        .prepare_ions()
+        .add_ions()
+        .prepare_energy_minimization()
+        .energy_minimization()
+        .prepare_nvt()
+        .nvt_equilibration()
+        .prepare_npt()
+        .npt_equilibration()
+        .prepare_production()
+        .production()
+        .remove_periodic_jumps()
+        .center_trajectory()
+        .fit_trajectory()
+        .analyze()
+        .thermodynamics()
+        .plots()
+        .report()
+    )
+    first_run = workflow.run()
+    second_run = workflow.run()
 
     assert first_run.results
     assert first_run.succeeded

@@ -414,41 +414,14 @@ Evoluções futuras:
 - integração com Telegram, Slack ou Discord;
 - envio de resumo com caminho para `outputs/report.html`.
 
-## Fase 9: API Python E Experiência Jupyter
+## Fase 9: API Python e experiência Jupyter
 
-Status: implementação inicial; API e notebooks seguem experimentais.
-
-Objetivo: permitir que cientistas configurem, executem e inspecionem um fluxo de dinâmica molecular no notebook usando conceitos e mensagens do domínio científico, sem precisar conhecer comandos internos, TOML ou detalhes do executor.
-
-Princípios:
-
-- criar uma API Python de domínio original, inspirada em boas práticas de interfaces científicas como gmxapi, sem copiar sua API nem sua arquitetura;
-- expor objetos e métodos com nomes científicos explícitos, mantendo a CLI como interface complementar para automação e usuários avançados;
-- oferecer configuração progressiva e compreensível, sem esconder parâmetros que alterem decisões científicas;
-- tornar resultados verificáveis no próprio notebook: validações, progresso por etapa, logs, figuras, tabelas, relatório e arquivos exportáveis;
-- apresentar erros acionáveis em linguagem clara, com a etapa e a correção provável;
-- priorizar Jupyter Notebook/JupyterLab local; Colab fica fora do escopo inicial.
-
-Fluxo conceitual desejado — nomes e assinaturas ainda serão definidos:
-
-```python
-project = GmxFlowProject.from_files(receptor="receptor.pdb", ligand="ligand.pdb")
-project.configure(profile="smoke", force_field="amber99sb-ildn")
-validation = project.validate()
-run = project.run()
-run.results.show()
-run.results.save("results/")
-```
-
-Entregas propostas:
-
-- separar uma camada Python pública da camada Typer, para CLI e notebooks usarem o mesmo núcleo (primeiro recorte implementado; contrato ainda experimental);
-- definir ciclo de vida e modelos públicos para projeto, configuração, validação, execução e resultados (parcialmente implementado);
-- gerar `project.ipynb` em `gmxflow startproject` e manter cada notebook junto ao respectivo projeto em `examples/` (primeiro recorte implementado);
-- evoluir o notebook introdutório com seleção de arquivos e configuração guiada;
-- pré-validar entradas, dependências e plano antes de iniciar tarefas longas;
-- incluir um exemplo `smoke` e um exemplo científico representativo, distinguindo teste de fluxo e simulação interpretável;
-- documentar estabilidade, versionamento e exemplos da API pública.
+Este plano foi substituído pela arquitetura e pelo escopo de release definidos em
+[`docs/development/release-1.0-scope.md`](docs/development/release-1.0-scope.md).
+O fluxo público atual abre um `Project`, compõe `project.pipeline` com métodos
+explícitos e executa o resultado com `workflow.run()`. Propostas anteriores de
+fábrica de projeto, configuração mutável encadeada e execução implícita foram
+substituídas e não fazem parte da API vigente.
 
 ## Fase 10: Distribuição Conda/Micromamba Para Usuários
 
