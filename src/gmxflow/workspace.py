@@ -94,13 +94,12 @@ def clean_workspace(
     all_work: bool = False,
 ) -> CleanResult:
     work_root = project_root / "work"
-    state_path = work_root / "state.json"
     removed: list[Path] = []
     preserved: list[Path] = []
 
     if all_work:
-        if work_root.exists():
-            shutil.rmtree(work_root)
+        if work_root.exists() or work_root.is_symlink():
+            _remove_path(work_root)
             removed.append(work_root)
         directories = _ensure_work_dirs(project_root)
         return CleanResult(
@@ -111,20 +110,21 @@ def clean_workspace(
         )
 
     template_paths = _template_output_paths(project_root)
-    for directory in WORK_DIRS:
-        path = work_root / directory
-        if not path.exists():
-            continue
-        for child in path.iterdir():
-            if child in template_paths and not remove_templates:
-                preserved.append(child)
+    if work_root.is_symlink() or (work_root.exists() and not work_root.is_dir()):
+        _remove_path(work_root)
+        removed.append(work_root)
+    elif work_root.is_dir():
+        for entry in work_root.iterdir():
+            if entry.name in WORK_DIRS and entry.is_dir() and not entry.is_symlink():
+                for child in entry.iterdir():
+                    if child in template_paths and not remove_templates:
+                        preserved.append(child)
+                        continue
+                    _remove_path(child)
+                    removed.append(child)
                 continue
-            _remove_path(child)
-            removed.append(child)
-
-    if state_path.exists():
-        _remove_path(state_path)
-        removed.append(state_path)
+            _remove_path(entry)
+            removed.append(entry)
 
     directories = _ensure_work_dirs(project_root)
     return CleanResult(
@@ -168,10 +168,15 @@ def _ensure_work_dirs(project_root: Path) -> list[Path]:
 
 def _template_output_paths(project_root: Path) -> set[Path]:
     work_root = project_root / "work"
-    return {work_root / relative_output for relative_output in TEMPLATE_TARGETS.values()}
+    return {
+        work_root / relative_output for relative_output in TEMPLATE_TARGETS.values()
+    }
 
 
 def _remove_path(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()
+        return
     if path.is_dir():
         shutil.rmtree(path)
         return

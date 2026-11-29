@@ -24,11 +24,11 @@ negative_ion = "CL"
 neutralize = true
 
 [simulation]
-profile = "smoke"
+profile = "standard"
 temperature_k = 300
 pressure_bar = 1.0
 dt_ps = 0.002
-production_ns = 1
+production_ns = 100
 nvt_ps = 1
 npt_ps = 1
 

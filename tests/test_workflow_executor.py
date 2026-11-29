@@ -482,3 +482,40 @@ def test_run_workflow_graph_does_not_accept_an_unchanged_stale_output(
     error = raised.value.report.results[0].error
     assert error is not None
     assert "não foram atualizados" in error
+
+
+def test_run_workflow_graph_accepts_existing_directory_outputs(
+    tmp_path: Path,
+) -> None:
+    figures = Artifact("figures", "directory")
+    summary = Artifact("summary", "txt")
+    figures_path = tmp_path / "outputs" / "figures"
+    figures_path.mkdir(parents=True)
+    (figures_path / "existing.png").write_text("figure", encoding="utf-8")
+    summary_path = tmp_path / "outputs" / "summary.txt"
+    summary_path.write_text("old summary", encoding="utf-8")
+
+    def create_report(context: RunContext) -> None:
+        context.output_path(summary).write_text("new summary", encoding="utf-8")
+
+    graph = WorkflowGraph.from_workflow(
+        _Step(
+            "report",
+            "Report",
+            create_report,
+            outputs=(figures, summary),
+        )
+    )
+
+    report = run_workflow_graph(
+        graph,
+        project_root=tmp_path,
+        artifact_paths={
+            "figures": Path("outputs/figures"),
+            "summary": Path("outputs/summary.txt"),
+        },
+    )
+
+    assert report.succeeded
+    assert (figures_path / "existing.png").is_file()
+    assert summary_path.read_text(encoding="utf-8") == "new summary"

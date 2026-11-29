@@ -4,7 +4,12 @@ import pytest
 
 from gmxflow.config import default_config
 from gmxflow.executor import run_workspace_setup
-from gmxflow.workspace import clean_workspace, ensure_workspace, prepare_workspace, render_templates
+from gmxflow.workspace import (
+    clean_workspace,
+    ensure_workspace,
+    prepare_workspace,
+    render_templates,
+)
 
 
 def test_render_templates_writes_mdp_files_to_work(tmp_path: Path) -> None:
@@ -118,8 +123,38 @@ def test_clean_workspace_removes_ligand_artifacts(tmp_path: Path) -> None:
     assert (tmp_path / "work" / "ligand").is_dir()
 
 
+def test_clean_workspace_removes_nested_and_unrecognized_entries(
+    tmp_path: Path,
+) -> None:
+    work_root = tmp_path / "work"
+    hidden_backup = work_root / "topo" / "#topol.top.1#"
+    hidden_backup.parent.mkdir(parents=True)
+    hidden_backup.write_text("backup", encoding="utf-8")
+    checkpoint = work_root / "logs" / ".ipynb_checkpoints" / "old.log"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_text("checkpoint", encoding="utf-8")
+    loose_file = work_root / "temporary.dat"
+    loose_file.write_text("temporary", encoding="utf-8")
+    loose_directory = work_root / "unexpected" / "nested"
+    loose_directory.mkdir(parents=True)
+    (loose_directory / "artifact.tmp").write_text("temporary", encoding="utf-8")
+
+    result = clean_workspace(project_root=tmp_path)
+
+    assert hidden_backup in result.removed_paths
+    assert checkpoint.parent in result.removed_paths
+    assert loose_file in result.removed_paths
+    assert tmp_path / "work" / "unexpected" in result.removed_paths
+    assert not hidden_backup.exists()
+    assert not checkpoint.exists()
+    assert not loose_file.exists()
+    assert not (work_root / "unexpected").exists()
+
+
 def test_clean_workspace_removes_templates_when_requested(tmp_path: Path) -> None:
-    ensure_workspace(config=default_config("clean_templates_test"), project_root=tmp_path)
+    ensure_workspace(
+        config=default_config("clean_templates_test"), project_root=tmp_path
+    )
 
     result = clean_workspace(project_root=tmp_path, remove_templates=True)
 

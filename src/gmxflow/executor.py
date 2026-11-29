@@ -321,6 +321,7 @@ def run_workflow_graph(
             unchanged_outputs = [
                 path
                 for path in output_paths
+                if not path.is_dir()
                 if previous_outputs[path]
                 == (
                     _fingerprint(path),
