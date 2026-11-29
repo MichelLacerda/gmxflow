@@ -984,13 +984,13 @@ def run(
             raise typer.BadParameter(str(error)) from error
         return
 
-    total_steps = len(steps) + 1
+    total_steps = len(steps)
     indexes = {step.id: index for index, step in enumerate(steps, start=1)}
 
     def print_step_start(step: Step) -> None:
         index = indexes[step.id]
         console.print(
-            f"[{index + 1}/{total_steps} {(index / total_steps) * 100:5.1f}%] "
+            f"[{index}/{total_steps} {((index - 1) / total_steps) * 100:5.1f}%] "
             f"Iniciando: [bold]{step.id}[/bold]"
         )
 
@@ -1000,7 +1000,7 @@ def run(
             "ignorada" if result.status is WorkflowStepStatus.SKIPPED else "concluída"
         )
         console.print(
-            f"[{index + 1}/{total_steps} {((index + 1) / total_steps) * 100:5.1f}%] "
+            f"[{index}/{total_steps} {(index / total_steps) * 100:5.1f}%] "
             f"Etapa {status}: [bold]{result.step_id}[/bold] "
             f"({result.elapsed_seconds:.2f}s) log={result.log_path}"
         )
