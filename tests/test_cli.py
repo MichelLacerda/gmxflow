@@ -236,7 +236,8 @@ def test_cli_validate_reports_missing_pipeline_file(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "Arquivo de pipeline não encontrado" in result.output
+    assert "pipeline não encontrado" in result.output
+    assert "project.toml" in result.output
 
 
 def test_cli_validate_rejects_renamed_config_option(tmp_path: Path) -> None:

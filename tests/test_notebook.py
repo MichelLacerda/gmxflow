@@ -153,6 +153,9 @@ def test_show_report_displays_native_tables_and_graphs(
         def run_line_magic(self, name: str, argument: str) -> None:
             enabled_magics.append((name, argument))
 
+        def enable_gui(self, gui: str) -> None:
+            pass
+
     class FakeMarkdown:
         def __init__(self, text: str) -> None:
             self.text = text

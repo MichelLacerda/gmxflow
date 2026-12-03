@@ -45,6 +45,10 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 addopts = "-m 'not gromacs'"
 markers = ["gromacs: requires a working GROMACS installation and force field"]
+testpaths = ["tests"]
+
+[tool.ruff]
+extend-exclude = ["vendor/**"]
 
 [dependency-groups]
 dev = [
