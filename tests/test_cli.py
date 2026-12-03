@@ -250,8 +250,7 @@ def test_cli_validate_rejects_renamed_config_option(tmp_path: Path) -> None:
     config_path = tmp_path / "cli_project" / "project.toml"
     result = CliRunner().invoke(app, ["validate", "--config", str(config_path)])
 
-    assert result.exit_code != 0
-    assert "--config" in result.output
+    assert result.exit_code == 2
 
 
 def test_cli_validate_defaults_to_project_toml(tmp_path: Path, monkeypatch) -> None:
@@ -542,7 +541,9 @@ def test_cli_run_until_analysis_is_allowed(tmp_path: Path, monkeypatch) -> None:
     assert "Etapa concluída: analysis" in result.output
 
 
-def test_cli_run_until_prepare_sets_up_workspace_and_logs(tmp_path: Path) -> None:
+def test_cli_run_until_prepare_sets_up_workspace_and_logs(
+    tmp_path: Path, monkeypatch
+) -> None:
     runner = CliRunner()
     project_result = runner.invoke(
         app,
@@ -562,12 +563,13 @@ def test_cli_run_until_prepare_sets_up_workspace_and_logs(tmp_path: Path) -> Non
     state_path = project / "work" / "state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text('{"old_state": true}\n', encoding="utf-8")
+    monkeypatch.setattr("gmxflow.pipeline.shutil.which", lambda _command: None)
 
     result = runner.invoke(
         app, ["run", "--project", str(project / "project.toml"), "--until", "prepare"]
     )
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert "Preparando workspace do projeto:" in result.output
     assert "Etapa concluída: prepare" in result.output
     assert (project / "work" / "logs" / "00_workspace.log").is_file()

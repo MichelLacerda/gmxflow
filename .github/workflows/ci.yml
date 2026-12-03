@@ -81,10 +81,17 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install GROMACS
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends gromacs
+      - name: Install current GROMACS from conda-forge
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: gmxflow-gromacs
+          create-args: >-
+            --channel conda-forge
+            gromacs
+
+      - name: Record GROMACS version
+        run: gmx --version
+        shell: micromamba-shell {0}
 
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.1
@@ -97,6 +104,8 @@ jobs:
 
       - name: Install locked dependencies
         run: uv sync --frozen --all-groups
+        shell: micromamba-shell {0}
 
       - name: Run short GROMACS integration workflow
         run: uv run --frozen pytest -m gromacs tests/integration/test_pipeline_gromacs.py
+        shell: micromamba-shell {0}

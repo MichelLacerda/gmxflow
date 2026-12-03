@@ -273,7 +273,7 @@ def test_pipeline_dry_run_does_not_create_workspace_templates(tmp_path: Path) ->
     assert not (project.root / "work" / "logs" / "00_workspace.log").exists()
 
 
-def test_pipeline_run_requires_configured_force_field_before_workspace_setup(
+def test_gromacs_step_requires_configured_force_field_before_workspace_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project.open(
@@ -292,7 +292,7 @@ def test_pipeline_run_requires_configured_force_field_before_workspace_setup(
     )
 
     with pytest.raises(FileNotFoundError, match="Force field"):
-        project.pipeline.prepare().run()
+        project.pipeline.prepare().topology().run()
 
     assert not (project.root / "work" / "logs" / "00_workspace.log").exists()
 

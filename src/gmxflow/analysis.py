@@ -160,6 +160,8 @@ def run_analysis(
                 str(prod / "md_fit.xtc"),
                 "-n",
                 str(index_path),
+                "-o",
+                str(analysis / "hbond.ndx"),
                 "-num",
                 str(analysis / "hbond.xvg"),
                 "-tu",

@@ -122,6 +122,7 @@ class GromacsCommandStep:
     workdir: Path
     input_paths: tuple[Path, ...]
     output_paths: tuple[Path, ...]
+    requires_gromacs: bool = True
     inputs: tuple[Artifact, ...] = field(init=False)
     outputs: tuple[Artifact, ...] = field(init=False)
     stdin: str | None = None
@@ -191,6 +192,7 @@ class PrepareComplexStep(GromacsCommandStep):
             workdir=prep,
             input_paths=tuple(inputs),
             output_paths=tuple(outputs),
+            requires_gromacs=False,
             state={
                 "input.ph": config.input.ph,
                 "input.ligand_kind": config.input.ligand_kind,
@@ -258,6 +260,7 @@ class LigandTopologyStep(GromacsCommandStep):
             workdir=ligand_dir,
             input_paths=tuple(input_paths),
             output_paths=tuple(output_paths),
+            requires_gromacs=False,
             state={
                 "input.ligand_topology_source": config.input.ligand_topology_source,
                 "input.ligand_resname": config.input.ligand_resname,
@@ -407,6 +410,7 @@ class AssembleComplexStep(GromacsCommandStep):
                 topo / "topol_complex.top",
                 topo / ".small_molecule_complex.ok",
             ),
+            requires_gromacs=False,
             state={
                 "input.ligand_resname": config.input.ligand_resname,
                 "solvent.positive_ion": config.solvent.positive_ion,
@@ -1199,6 +1203,7 @@ class PlotAnalysisStep(GromacsCommandStep):
             workdir=analysis,
             input_paths=tuple(input_paths),
             output_paths=tuple(output_paths),
+            requires_gromacs=False,
             state={
                 "plots": config.plots.model_dump(),
                 "analysis.sasa": config.analysis.sasa,
@@ -1286,6 +1291,7 @@ class ReportStep(GromacsCommandStep):
                 outputs_dir / "summary.txt",
                 outputs_dir / "report.html",
             ),
+            requires_gromacs=False,
             state={
                 "project": config.project.model_dump(),
                 "input.ligand_kind": config.input.ligand_kind,
@@ -1479,8 +1485,12 @@ class WorkflowDeclaration:
         )
         if dry_run:
             return preflight
-        if any(isinstance(step, GromacsCommandStep) for step in steps):
+        if any(
+            isinstance(step, GromacsCommandStep) and step.requires_gromacs
+            for step in steps
+        ):
             self._validate_gromacs_requirements()
+        if any(isinstance(step, GromacsCommandStep) for step in steps):
             run_workspace_setup(self.config, self.project_root)
         for artifact_key in plan.project_inputs:
             input_path = preflight.artifact_paths[artifact_key]

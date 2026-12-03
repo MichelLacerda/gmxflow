@@ -89,10 +89,14 @@ def test_run_analysis_executes_rms_and_rmsf(tmp_path: Path, monkeypatch) -> None
     ]
     assert calls[5]["input"] == "Protein\n"
     assert calls[5]["command"][1] == "gyrate"  # pyright: ignore[reportIndexIssue]
+    assert calls[5]["command"][-2:] == ["-tu", "ns"]
     assert calls[6]["input"] == "Receptor\nLigante\n"
     assert calls[6]["command"][1] == "mindist"  # pyright: ignore[reportIndexIssue]
     assert calls[7]["input"] == "Receptor\nLigante\n"
     assert calls[7]["command"][1] == "hbond"  # pyright: ignore[reportIndexIssue]
+    assert calls[7]["command"][calls[7]["command"].index("-o") + 1] == str(
+        analysis_dir / "hbond.ndx"
+    )
 
 
 def test_run_analysis_for_protein_only_system(tmp_path: Path, monkeypatch) -> None:
