@@ -586,7 +586,10 @@ def assemble_complex(
     ] = Path("project.toml"),
     topology_output: Annotated[
         Path,
-        typer.Option("--topology-output", help="Arquivo de topologia para o complexo."),
+        typer.Option(
+            "--topology-output",
+            help="Topologia de saída, relativa à raiz do projeto ou absoluta.",
+        ),
     ] = Path("work/topo/topol_complex.top"),
     force: Annotated[
         bool,
@@ -621,12 +624,16 @@ def solvate_system(
     ] = Path("project.toml"),
     topology_output: Annotated[
         Path,
-        typer.Option("--topology-output", help="Arquivo de topologia após solvatação."),
+        typer.Option(
+            "--topology-output",
+            help="Topologia de saída, relativa à raiz do projeto ou absoluta.",
+        ),
     ] = Path("work/topo/topol_solvated.top"),
     topology_input: Annotated[
         Path,
         typer.Option(
-            "--topology-input", help="Topologia usada como base para solvatação."
+            "--topology-input",
+            help="Topologia de entrada, relativa à raiz do projeto ou absoluta.",
         ),
     ] = Path("work/topo/topol.top"),
     force: Annotated[

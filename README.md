@@ -180,7 +180,8 @@ gmxflow startproject example \
 
 Valores aceitos:
 
-- `--ligand-kind`: `peptide` ou `small_molecule`;
+- `--ligand-kind`: `peptide`, `small_molecule` ou `none` (não combine `none`
+  com `--ligand`);
 - `--gpu`: `auto`, `off` ou `force`;
 - `--profile`: `standard` ou `smoke`.
 

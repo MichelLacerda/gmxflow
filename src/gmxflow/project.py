@@ -208,6 +208,10 @@ def create_project(
         ),
     )
     if config.input.ligand_kind == "none":
+        if ligand is not None:
+            raise ValueError(
+                "Não informe --ligand quando ligand_kind for 'none'."
+            )
         config.input.ligand_pdb = ""
     config.mdrun.gpu = _validate_choice(
         gpu,
