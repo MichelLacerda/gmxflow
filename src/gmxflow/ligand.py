@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
-from importlib import resources
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 from gmxflow.config import GmxFlowConfig
+from gmxflow.external_tools import cgenff_converter_path
 from gmxflow.forcefields import forcefield_search_paths, resolve_forcefield
 from gmxflow.runner import format_command
 
@@ -21,8 +22,8 @@ class LigandPreparationResult(BaseModel):
     returncode: int
     warnings: list[str] = Field(default_factory=list)
     itp_path: Path
-    prm_path: Path
-    top_path: Path
+    prm_path: Path | None
+    top_path: Path | None
     pdb_path: Path
 
 
@@ -32,6 +33,14 @@ def prepare_ligand(
     force_field_dir: Path | None = None,
     force: bool = False,
 ) -> LigandPreparationResult:
+    if config.input.ligand_topology_source == "external":
+        if force_field_dir is not None:
+            raise ValueError(
+                "--force-field-dir só pode ser usado com "
+                "input.ligand_topology_source = 'cgenff'."
+            )
+        return import_ligand_topology(config, project_root, force=force)
+
     project_root = project_root.expanduser().resolve()
     workdir = project_root / "work" / "ligand"
 
@@ -84,9 +93,7 @@ def prepare_ligand(
         expected_resname=resname,
     )
 
-    script = resources.files("gmxflow.vendor.cgenff_charmm2gmx").joinpath(
-        "cgenff_charmm2gmx.py"
-    )
+    script = cgenff_converter_path()
     command = [
         sys.executable,
         str(script),
@@ -131,6 +138,109 @@ def prepare_ligand(
     return result
 
 
+def import_ligand_topology(
+    config: GmxFlowConfig,
+    project_root: Path,
+    force: bool = False,
+) -> LigandPreparationResult:
+    project_root = project_root.expanduser().resolve()
+    source_itp = _required_project_file(
+        config.input.ligand_itp, project_root, "input.ligand_itp"
+    )
+    source_pdb = _required_project_file(
+        config.input.ligand_pdb, project_root, "input.ligand_pdb"
+    )
+    source_prm = (
+        _required_project_file(config.input.ligand_prm, project_root, "input.ligand_prm")
+        if config.input.ligand_prm.strip()
+        else None
+    )
+    expected_atom_names = _itp_atom_names(source_itp)
+    molecule_name = _itp_molecule_name(source_itp)
+    if molecule_name != config.input.ligand_resname:
+        raise ValueError(
+            f"input.ligand_resname ({config.input.ligand_resname}) deve corresponder "
+            f"ao nome da seção [ moleculetype ] do ITP ({molecule_name})."
+        )
+    observed_atom_names = _pdb_atom_names(source_pdb)
+    if expected_atom_names != observed_atom_names:
+        raise ValueError(
+            "A ordem e os nomes dos átomos em input.ligand_pdb devem corresponder "
+            "à seção [ atoms ] de input.ligand_itp. Confira os arquivos exportados "
+            "pelo CHARMM-GUI/SilcsBio."
+        )
+
+    workdir = project_root / "work" / "ligand"
+    prefix = config.input.ligand_resname.strip().lower()
+    outputs = {"pdb": workdir / f"{prefix}_ini.pdb"}
+    existing = [path for path in outputs.values() if path.exists()]
+    if existing and not force:
+        formatted = "\n".join(f"- {path}" for path in existing)
+        raise FileExistsError(
+            "Arquivos importados do ligante já existem; nada foi sobrescrito.\n"
+            f"{formatted}\nUse --force para regenerá-los."
+        )
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source_pdb, outputs["pdb"])
+    return LigandPreparationResult(
+        resname=config.input.ligand_resname,
+        command=[],
+        workdir=workdir,
+        stdout="",
+        stderr="",
+        returncode=0,
+        itp_path=source_itp,
+        prm_path=source_prm,
+        top_path=None,
+        pdb_path=outputs["pdb"],
+    )
+
+
+def _itp_atom_names(path: Path) -> list[str]:
+    names: list[str] = []
+    in_atoms = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.split(";", maxsplit=1)[0].strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_atoms = stripped[1:-1].strip().lower() == "atoms"
+            continue
+        if not in_atoms or not stripped or stripped.startswith("#"):
+            continue
+        fields = stripped.split()
+        if len(fields) < 5:
+            raise ValueError(f"Linha inválida na seção [ atoms ] de {path}: {line}")
+        names.append(fields[4])
+    if not names:
+        raise ValueError(f"Nenhum átomo encontrado na seção [ atoms ] de {path}.")
+    return names
+
+
+def _itp_molecule_name(path: Path) -> str:
+    in_molecule_type = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.split(";", maxsplit=1)[0].strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_molecule_type = (
+                stripped[1:-1].strip().lower() == "moleculetype"
+            )
+            continue
+        if in_molecule_type and stripped and not stripped.startswith("#"):
+            return stripped.split()[0]
+    raise ValueError(f"Nenhuma seção [ moleculetype ] encontrada em {path}.")
+
+
+def _pdb_atom_names(path: Path) -> list[str]:
+    names = [
+        line[12:16].strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith(("ATOM", "HETATM"))
+    ]
+    if not names:
+        raise ValueError(f"Nenhum registro ATOM/HETATM encontrado em {path}.")
+    return names
+
+
 def _required_project_file(value: str, project_root: Path, field_name: str) -> Path:
     if not value.strip():
         raise ValueError(f"{field_name} deve ser informado para ligante pequeno.")
@@ -148,6 +258,8 @@ def _resolve_project_path(value: str, project_root: Path) -> Path:
 
 
 def _require_outputs(result: LigandPreparationResult) -> None:
+    if result.prm_path is None or result.top_path is None:
+        raise RuntimeError("O conversor CGenFF não declarou todos os arquivos esperados.")
     missing = [
         path
         for path in (result.itp_path, result.prm_path, result.top_path, result.pdb_path)

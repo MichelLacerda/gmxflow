@@ -365,8 +365,15 @@ Para ligante pequeno já parametrizado externamente com CGenFF:
 gmxflow prepare-ligand --project project.toml
 ```
 
-Esse comando gera `work/ligand/<ligand_resname>.itp`, `.prm`, `.top` e `_ini.pdb`. Ele não acessa CGenFF/ParamChem/SilcsBio; esses arquivos externos devem ser obtidos antes e configurados em `input.ligand_mol2` e `input.ligand_str`.
+O pacote gmxflow inclui o conversor oficial CGenFF; não é preciso instalar Git ou
+outra ferramenta. O comando gera `work/ligand/<ligand_resname>.itp`, `.prm`, `.top`
+e `_ini.pdb` a partir dos arquivos `.mol2` e `.str` configurados no projeto.
 Saídas existentes são preservadas; use `--force` para regenerá-las.
+
+Se você já tem um ITP e um PDB exportados pelo CHARMM-GUI ou SilcsBio, configure
+`input.ligand_topology_source = "external"`, informe `input.ligand_itp` e
+`input.ligand_pdb` e, se necessário, `input.ligand_prm`. O PDB precisa manter a
+mesma ordem e os mesmos nomes de átomos da seção `[ atoms ]` do ITP.
 
 Para gerar `input.ligand_mol2` a partir de uma estrutura de molécula pequena, instale o Open Babel no Ubuntu/Debian:
 

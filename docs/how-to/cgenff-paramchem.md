@@ -16,13 +16,14 @@ ligand.str
 5. Baixe o force field CHARMM36/CGenFF para GROMACS.
 6. Instale a pasta `.ff` uma vez no diretório central do usuário.
 7. Configure `input.ligand_mol2`, `input.ligand_str`, `input.ligand_resname` e `force_field.name`.
-8. Rode `gmxflow prepare-ligand`.
+8. Rode `gmxflow prepare-ligand` para converter os arquivos no projeto.
 
 Exemplo:
 
 ```toml
 [input]
 ligand_kind = "small_molecule"
+ligand_topology_source = "cgenff"
 ligand_pdb = "inputs/JZ4.pdb"
 ligand_mol2 = "inputs/JZ4.mol2"
 ligand_str = "inputs/JZ4.str"
@@ -32,6 +33,37 @@ ligand_resname = "JZ4"
 name = "charmm36-feb2026_cgenff-5.0"
 water = "tip3p"
 ```
+
+O pacote gmxflow já inclui o conversor do [repositório oficial Lemkul-Lab](https://github.com/Lemkul-Lab/cgenff_charmm2gmx).
+Não é preciso instalar Git nem conhecer a implementação interna. Atualizações do
+conversor chegam junto às novas versões do gmxflow.
+
+O script usa o Python ativo no ambiente do gmxflow. O upstream declara Python
+3.13 ou superior. A rota `ligand_topology_source = "external"` não depende do
+conversor.
+
+## Usar Topologia Já Convertida
+
+Se o CHARMM-GUI ou SilcsBio já forneceu uma topologia GROMACS para o ligante, não
+instale nem execute o conversor. Coloque o ITP e o PDB da mesma molécula em
+`inputs/`, e também o PRM se os parâmetros adicionais estiverem separados:
+
+```toml
+[input]
+ligand_kind = "small_molecule"
+ligand_topology_source = "external"
+ligand_pdb = "inputs/JZ4.pdb"
+ligand_itp = "inputs/JZ4.itp"
+ligand_prm = "inputs/JZ4.prm" # opcional
+ligand_resname = "JZ4"
+```
+
+O PDB deve conter os mesmos nomes e a mesma ordem de átomos da seção `[ atoms ]`
+do ITP, e o nome em `[ moleculetype ]` deve corresponder a `ligand_resname`.
+O gmxflow verifica esses dados, copia a coordenada para `work/ligand/` e mantém
+ITP/PRM em `inputs/`, de onde a topologia os inclui. Mantenha no projeto os
+includes exigidos pelo ITP e confirme que pertencem ao mesmo CHARMM36/CGenFF
+usado no `project.toml`.
 
 ## Como Obter O CHARMM36/CGenFF Para GROMACS
 

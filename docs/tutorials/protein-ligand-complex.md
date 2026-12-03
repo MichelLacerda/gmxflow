@@ -15,6 +15,7 @@ Este tutorial é para usuários que:
 - já têm GROMACS instalado;
 - querem simular uma proteína com molécula pequena;
 - têm ou conseguem gerar `.mol2` e `.str` do ligante via CGenFF/ParamChem/SilcsBio;
+- ou já receberam ITP/PRM e PDB GROMACS compatíveis do CHARMM-GUI/SilcsBio;
 - querem validar rapidamente a pipeline antes de fazer uma simulação longa.
 
 ## Pré-Requisitos
@@ -119,7 +120,7 @@ examples/protein_ligand_complex/outputs/report.html
 | Conceito do tutorial manual | Implementação no `gmxflow` |
 | --- | --- |
 | Preparar coordenadas de proteína e ligante | `prepare` |
-| Converter parâmetros CGenFF | `prepare-ligand` / `ligand-topology` |
+| Converter CGenFF ou importar topologia externa | `prepare-ligand` / `ligand-topology` |
 | Gerar topologia da proteína | `protein-topology` |
 | Combinar proteína e ligante | `assemble-complex` |
 | Definir caixa | `box` |
@@ -133,6 +134,19 @@ examples/protein_ligand_complex/outputs/report.html
 | Calcular métricas e figuras | `analysis`, `plots`, `report` |
 
 ## Pontos Críticos E Soluções
+
+### Usar arquivos já gerados pelo CHARMM-GUI ou SilcsBio
+
+O gmxflow pode pular a conversão local. Coloque o PDB da pose e o ITP GROMACS da
+molécula em `inputs/`; coloque também o PRM quando o ITP depender de parâmetros
+adicionais em arquivo separado. Configure `ligand_topology_source = "external"`,
+`ligand_itp`, `ligand_pdb` e, se aplicável, `ligand_prm` no bloco `[input]`.
+O PDB deve corresponder à seção `[ atoms ]` do ITP em nomes e ordem, e o nome em
+`[ moleculetype ]` deve ser igual a `ligand_resname`. A pipeline usa os arquivos
+em `inputs/` e segue para a topologia da proteína e montagem do complexo.
+
+Veja também [Como Preparar Ligante Pequeno Com CGenFF/ParamChem](../how-to/cgenff-paramchem.md)
+para exemplos de configuração das duas rotas.
 
 ### Compatibilidade entre `.mol2`, `.str` e `ligand_resname`
 

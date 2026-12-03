@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from gmxflow.command import Command, CommandSpec, ProcessCommand
 from gmxflow.command_executor import CommandResult
 from gmxflow.config import GmxFlowConfig
+from gmxflow.external_tools import cgenff_converter_fingerprint
 from gmxflow.forcefields import resolve_forcefield
 from gmxflow.runner import gmx_executable
 
@@ -202,7 +203,7 @@ class PrepareComplexStep(GromacsCommandStep):
 
 @dataclass
 class LigandTopologyStep(GromacsCommandStep):
-    """Convert CGenFF ligand inputs to GROMACS topology files."""
+    """Convert CGenFF inputs or import an externally generated topology."""
 
     @classmethod
     def from_config(
@@ -211,9 +212,42 @@ class LigandTopologyStep(GromacsCommandStep):
         root = project_root.expanduser().resolve()
         ligand_dir = root / "work" / "ligand"
         prefix = config.input.ligand_resname.lower()
+        if config.input.ligand_topology_source == "external":
+            if not config.input.ligand_itp.strip():
+                raise ValueError(
+                    "input.ligand_itp deve apontar para o ITP externo do ligante."
+                )
+            if not config.input.ligand_pdb.strip():
+                raise ValueError(
+                    "input.ligand_pdb deve apontar para o PDB da pose do ligante."
+                )
+            if not config.input.ligand_resname.strip():
+                raise ValueError("input.ligand_resname deve ser informado.")
+            input_paths = [
+                _resolve_from_config(config.input.ligand_itp, root),
+                _resolve_from_config(config.input.ligand_pdb, root),
+            ]
+            if config.input.ligand_prm.strip():
+                input_paths.append(_resolve_from_config(config.input.ligand_prm, root))
+            output_paths = [ligand_dir / f"{prefix}_ini.pdb"]
+            step_name = "Importar topologia externa do ligante para GROMACS."
+            converter_fingerprint = None
+        else:
+            input_paths = [
+                _resolve_from_config(config.input.ligand_mol2, root),
+                _resolve_from_config(config.input.ligand_str, root),
+            ]
+            output_paths = [
+                ligand_dir / f"{prefix}.itp",
+                ligand_dir / f"{prefix}.prm",
+                ligand_dir / f"{prefix}.top",
+                ligand_dir / f"{prefix}_ini.pdb",
+            ]
+            step_name = "Converter parâmetros CGenFF do ligante para GROMACS."
+            converter_fingerprint = cgenff_converter_fingerprint()
         return cls(
             id="ligand-topology",
-            name="Converter topologia CGenFF do ligante para GROMACS.",
+            name=step_name,
             command=(
                 "gmxflow",
                 "prepare-ligand",
@@ -222,18 +256,12 @@ class LigandTopologyStep(GromacsCommandStep):
                 "--force",
             ),
             workdir=ligand_dir,
-            input_paths=(
-                _resolve_from_config(config.input.ligand_mol2, root),
-                _resolve_from_config(config.input.ligand_str, root),
-            ),
-            output_paths=(
-                ligand_dir / f"{prefix}.itp",
-                ligand_dir / f"{prefix}.prm",
-                ligand_dir / f"{prefix}.top",
-                ligand_dir / f"{prefix}_ini.pdb",
-            ),
+            input_paths=tuple(input_paths),
+            output_paths=tuple(output_paths),
             state={
+                "input.ligand_topology_source": config.input.ligand_topology_source,
                 "input.ligand_resname": config.input.ligand_resname,
+                "converter_fingerprint": converter_fingerprint,
                 "force_field.name": config.force_field.name,
             },
         )
@@ -343,6 +371,19 @@ class AssembleComplexStep(GromacsCommandStep):
         topo = root / "work" / "topo"
         ligand_dir = root / "work" / "ligand"
         prefix = config.input.ligand_resname.lower()
+        if config.input.ligand_topology_source == "external":
+            ligand_inputs = [
+                _resolve_from_config(config.input.ligand_itp, root),
+                ligand_dir / f"{prefix}_ini.pdb",
+            ]
+            if config.input.ligand_prm.strip():
+                ligand_inputs.append(_resolve_from_config(config.input.ligand_prm, root))
+        else:
+            ligand_inputs = [
+                ligand_dir / f"{prefix}.itp",
+                ligand_dir / f"{prefix}.prm",
+                ligand_dir / f"{prefix}_ini.pdb",
+            ]
         return cls(
             id="assemble-complex",
             name="Montar complexo proteína-ligante pequeno.",
@@ -359,9 +400,7 @@ class AssembleComplexStep(GromacsCommandStep):
             input_paths=(
                 topo / "protein.gro",
                 topo / "topol.top",
-                ligand_dir / f"{prefix}.itp",
-                ligand_dir / f"{prefix}.prm",
-                ligand_dir / f"{prefix}_ini.pdb",
+                *ligand_inputs,
             ),
             output_paths=(
                 topo / "complexo.gro",
@@ -1494,12 +1533,17 @@ def _configured_external_inputs(
     if config.input.ligand_kind != "none":
         paths.append(_resolve_from_config(config.input.ligand_pdb, root))
     if config.input.ligand_kind == "small_molecule":
-        paths.extend(
-            (
-                _resolve_from_config(config.input.ligand_mol2, root),
-                _resolve_from_config(config.input.ligand_str, root),
+        if config.input.ligand_topology_source == "external":
+            paths.append(_resolve_from_config(config.input.ligand_itp, root))
+            if config.input.ligand_prm.strip():
+                paths.append(_resolve_from_config(config.input.ligand_prm, root))
+        else:
+            paths.extend(
+                (
+                    _resolve_from_config(config.input.ligand_mol2, root),
+                    _resolve_from_config(config.input.ligand_str, root),
+                )
             )
-        )
     return tuple(_path_artifact(path) for path in paths)
 
 

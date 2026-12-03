@@ -1,0 +1,4 @@
+[submodule "vendor/cgenff_charmm2gmx"]
+	path = vendor/cgenff_charmm2gmx
+	url = https://github.com/Lemkul-Lab/cgenff_charmm2gmx.git
+	branch = main

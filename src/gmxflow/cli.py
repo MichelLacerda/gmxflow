@@ -555,7 +555,7 @@ def prepare_ligand(
         typer.Option("--force", help="Permite regenerar arquivos existentes."),
     ] = False,
 ) -> None:
-    """Converte .mol2 + .str CGenFF para topologia GROMACS do ligante."""
+    """Converte CGenFF ou importa uma topologia GROMACS externa do ligante."""
     loaded = _load_config(config)
     config_path = config.expanduser().resolve()
 
@@ -571,8 +571,10 @@ def prepare_ligand(
 
     console.print(f"Ligante preparado: [bold]{result.resname}[/bold]")
     console.print(f"ITP: [bold]{result.itp_path}[/bold]")
-    console.print(f"PRM: [bold]{result.prm_path}[/bold]")
-    console.print(f"TOP: [bold]{result.top_path}[/bold]")
+    if result.prm_path is not None:
+        console.print(f"PRM: [bold]{result.prm_path}[/bold]")
+    if result.top_path is not None:
+        console.print(f"TOP: [bold]{result.top_path}[/bold]")
     console.print(f"PDB: [bold]{result.pdb_path}[/bold]")
     for warning in result.warnings:
         console.print(f"[yellow]Aviso:[/yellow] {warning}")

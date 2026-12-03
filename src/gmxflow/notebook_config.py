@@ -58,9 +58,12 @@ _LABELS = {
     "input.receptor_pdb": "Arquivo PDB do receptor",
     "input.ligand_pdb": "Arquivo PDB do ligante",
     "input.ligand_kind": "Tipo de sistema",
+    "input.ligand_topology_source": "Origem da topologia do ligante",
     "input.remove_resnames": "Resíduos a remover (separados por vírgula)",
     "input.ligand_mol2": "Arquivo MOL2 do ligante",
     "input.ligand_str": "Arquivo STR do CGenFF",
+    "input.ligand_itp": "Arquivo ITP GROMACS do ligante",
+    "input.ligand_prm": "Arquivo PRM GROMACS adicional (opcional)",
     "input.ligand_resname": "Nome do resíduo do ligante",
     "input.ph": "pH usado na preparação",
     "force_field.name": "Campo de força",
@@ -90,6 +93,10 @@ _OPTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("Peptídeo", "peptide"),
         ("Molécula pequena parametrizada (CGenFF)", "small_molecule"),
         ("Sem ligante (proteína em água)", "none"),
+    ),
+    "input.ligand_topology_source": (
+        ("Converter CGenFF localmente", "cgenff"),
+        ("Usar topologia externa pronta", "external"),
     ),
     "simulation.profile": (
         ("Padrão (simulação configurada)", "standard"),

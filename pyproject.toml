@@ -34,12 +34,17 @@ notebook = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.sdist.force-include]
+"vendor/cgenff_charmm2gmx/cgenff_charmm2gmx.py" = "vendor/cgenff_charmm2gmx/cgenff_charmm2gmx.py"
+"vendor/cgenff_charmm2gmx/LICENSE" = "vendor/cgenff_charmm2gmx/LICENSE"
+
+[tool.hatch.build.targets.wheel.force-include]
+"vendor/cgenff_charmm2gmx/cgenff_charmm2gmx.py" = "gmxflow/_vendor/cgenff_charmm2gmx.py"
+"vendor/cgenff_charmm2gmx/LICENSE" = "gmxflow/_vendor/CGENFF_LICENSE"
+
 [tool.pytest.ini_options]
 addopts = "-m 'not gromacs'"
 markers = ["gromacs: requires a working GROMACS installation and force field"]
-
-[tool.mypy]
-exclude = ["src/gmxflow/vendor/"]
 
 [dependency-groups]
 dev = [

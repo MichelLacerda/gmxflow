@@ -160,12 +160,19 @@ Enquanto o projeto estiver em `0.x`, a interface ainda pode mudar entre versões
 Ignore esta seção se seu objetivo é apenas usar o `gmxflow` em simulações. Ela só é necessária para quem pretende editar o próprio software.
 
 ```sh
-git clone https://github.com/MichelLacerda/gmxflow.git
+git clone --recurse-submodules https://github.com/MichelLacerda/gmxflow.git
 cd gmxflow
 micromamba activate gmx_compile
 python -m pip install --upgrade pip
 python -m pip install -e .
 python -m pip install pytest ruff mypy
+```
+
+Se o repositório já estiver clonado sem os submodules, inicialize-os antes de
+usar o conversor CGenFF:
+
+```sh
+git submodule update --init --recursive
 ```
 
 Verifique:

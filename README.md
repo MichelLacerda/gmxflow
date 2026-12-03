@@ -255,11 +255,16 @@ gmxflow prepare-complex --project example/project.toml --force
 
 ### Preparar ligante pequeno com CGenFF
 
+O conversor oficial do [Lemkul-Lab](https://github.com/Lemkul-Lab/cgenff_charmm2gmx)
+acompanha a distribuição do gmxflow. Não é necessário instalar Git nem configurar
+essa ferramenta separadamente.
+
 ```sh
 gmxflow prepare-ligand --project example/project.toml --force-field-dir /caminho/para/charmm36.ff
 ```
 
-Esse comando usa o conversor `cgenff_charmm2gmx.py` vendorizado em `src/gmxflow/vendor/` para converter arquivos já gerados externamente pelo CGenFF/ParamChem/SilcsBio.
+Esse comando usa o script oficial incluído no pacote para converter arquivos já
+gerados externamente pelo CGenFF/ParamChem/SilcsBio.
 Se os arquivos de saída já existirem, o comando preserva-os e falha com uma mensagem
 indicando `--force` para regenerá-los.
 
@@ -305,6 +310,7 @@ Entradas esperadas no `project.toml`:
 ligand_kind = "small_molecule"
 ligand_mol2 = "inputs/ligand.mol2"
 ligand_str = "inputs/ligand.str"
+ligand_topology_source = "cgenff"
 ligand_resname = "LIG"
 ```
 
@@ -319,7 +325,34 @@ Saídas geradas em `work/ligand/`:
 
 Observação: este comando não gera os parâmetros CGenFF. Ele consome o `.str` já produzido por ferramenta externa e apenas converte para arquivos utilizáveis pelo GROMACS. O `RESI` do `.str` deve corresponder ao `input.ligand_resname`.
 
-Quando `ligand_kind = "small_molecule"`, o `gmxflow run` inclui as etapas `ligand-topology`, `protein-topology` e `assemble-complex` antes de seguir para caixa, solvatação, íons, minimização, equilíbrios, produção e análises. O executor define `GMXLIB` automaticamente quando o force field selecionado vem do diretório central do usuário ou de uma pasta `.ff` legada no projeto.
+### Usar arquivos GROMACS do CHARMM-GUI ou SilcsBio
+
+Também é possível pular a conversão local. Coloque em `inputs/` o PDB da pose,
+o ITP da molécula e, se houver parâmetros adicionais em arquivo separado, o PRM.
+O PDB precisa ter os mesmos nomes e a mesma ordem de átomos da seção `[ atoms ]`
+do ITP. Configure:
+
+```toml
+[input]
+ligand_kind = "small_molecule"
+ligand_topology_source = "external"
+ligand_pdb = "inputs/ligand.pdb"
+ligand_itp = "inputs/ligand.itp"
+ligand_prm = "inputs/ligand.prm" # opcional
+ligand_resname = "LIG"
+```
+
+O passo `ligand-topology` valida a correspondência dos átomos e copia a pose para
+`work/ligand/`; a pipeline inclui o ITP e o PRM diretamente de `inputs/` e segue
+com a topologia da proteína e a montagem do complexo. Nesse modo, `ligand_mol2` e
+`ligand_str` não são usados. Mantenha junto dos arquivos todos os includes exigidos
+pelo ITP e confira se pertencem ao mesmo CHARMM36/CGenFF usado no projeto.
+
+Quando `ligand_kind = "small_molecule"`, o `gmxflow run` inclui `ligand-topology`,
+`protein-topology` e `assemble-complex`. `ligand-topology` converte CGenFF ou importa
+os arquivos externos conforme `input.ligand_topology_source`. O executor define
+`GMXLIB` automaticamente quando o force field selecionado vem do diretório central
+do usuário ou de uma pasta `.ff` legada no projeto.
 
 Nas análises, ligantes peptídicos ainda são detectados por cadeia (`analysis.ligand_chain`). Para `small_molecule`, o grupo `Ligante` é criado pelo `input.ligand_resname`.
 

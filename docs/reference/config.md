@@ -22,9 +22,12 @@ file = "pipeline.py"
 receptor_pdb = "inputs/receptor.pdb"
 ligand_pdb = "inputs/ligante.pdb"
 ligand_kind = "peptide"
+ligand_topology_source = "cgenff"
 remove_resnames = []
 ligand_mol2 = ""
 ligand_str = ""
+ligand_itp = ""
+ligand_prm = ""
 ligand_resname = "LIG"
 ph = 7.4
 
@@ -114,10 +117,13 @@ Enquanto estiver comentado, não tem efeito.
 - `receptor_pdb`: caminho do PDB do receptor, relativo ao `project.toml` ou absoluto.
 - `ligand_pdb`: caminho do PDB do ligante, relativo ao `project.toml` ou absoluto; não é usado quando `ligand_kind = "none"`.
 - `ligand_kind`: `peptide`, `small_molecule` ou `none` para sistema proteína-sem-ligante.
+- `ligand_topology_source`: `cgenff` (conversão com o script oficial incluído na distribuição) ou `external` (importação de ITP/PRM e PDB já preparados).
 - `remove_resnames`: resíduos removidos do PDB receptor durante a preparação, por exemplo `remove_resnames = ["HOH"]`. A entrada original não é alterada; a versão filtrada fica em `work/prep/receptor_filtered.pdb`. Requer MDAnalysis (`gmxflow[notebook]` ou `mdanalysis` Conda).
 - `ligand_mol2`: arquivo `.mol2` enviado ao CGenFF/ParamChem/SilcsBio, usado por `prepare-ligand`.
 - `ligand_str`: arquivo `.str` produzido externamente pelo CGenFF/ParamChem/SilcsBio, usado por `prepare-ligand`.
-- `ligand_resname`: resname do ligante no `.str`, por exemplo `JZ4` ou `LIG`.
+- `ligand_itp`: ITP GROMACS fornecido pelo usuário quando `ligand_topology_source = "external"`.
+- `ligand_prm`: arquivo opcional de parâmetros GROMACS adicionais para o ITP externo.
+- `ligand_resname`: resname do ligante no `.str` ou nome em `[ moleculetype ]` do ITP externo, por exemplo `JZ4` ou `LIG`.
 - `ph`: pH usado na preparação do complexo.
 
 Para `ligand_kind = "none"`, a análise automática cobre RMSD do backbone, RMSF e raio de giro. Análises de interação com ligante, SASA/BSA e energia de interação não são aceitas nesse modo.

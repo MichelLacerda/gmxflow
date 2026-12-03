@@ -27,9 +27,12 @@ class InputConfig(BaseModel):
     receptor_pdb: str = "inputs/receptor.pdb"
     ligand_pdb: str = "inputs/ligante.pdb"
     ligand_kind: Literal["peptide", "small_molecule", "none"] = "peptide"
+    ligand_topology_source: Literal["cgenff", "external"] = "cgenff"
     remove_resnames: list[str] = Field(default_factory=list)
     ligand_mol2: str = ""
     ligand_str: str = ""
+    ligand_itp: str = ""
+    ligand_prm: str = ""
     ligand_resname: str = "LIG"
     ph: float = Field(default=7.4, ge=0, le=14)
 

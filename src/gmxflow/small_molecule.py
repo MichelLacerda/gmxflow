@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -30,8 +31,16 @@ def assemble_small_molecule_complex(
 
     protein_gro = topo / "protein.gro"
     ligand_pdb = ligand_dir / f"{ligand_prefix}_ini.pdb"
-    ligand_itp = ligand_dir / f"{ligand_prefix}.itp"
-    ligand_prm = ligand_dir / f"{ligand_prefix}.prm"
+    if config.input.ligand_topology_source == "external":
+        ligand_itp = _project_input(config.input.ligand_itp, project_root)
+        ligand_prm = (
+            _project_input(config.input.ligand_prm, project_root)
+            if config.input.ligand_prm.strip()
+            else None
+        )
+    else:
+        ligand_itp = ligand_dir / f"{ligand_prefix}.itp"
+        ligand_prm = ligand_dir / f"{ligand_prefix}.prm"
     source_topology = topo / "topol.top"
     topol_top = topology_output or (topo / "topol_complex.top")
     if not topol_top.is_absolute():
@@ -40,7 +49,10 @@ def assemble_small_molecule_complex(
     complex_gro = topo / "complexo.gro"
     marker = topo / ".small_molecule_complex.ok"
 
-    for path in (protein_gro, ligand_pdb, ligand_itp, ligand_prm, source_topology):
+    required_paths = [protein_gro, ligand_pdb, ligand_itp, source_topology]
+    if ligand_prm is not None:
+        required_paths.append(ligand_prm)
+    for path in required_paths:
         if not path.is_file():
             raise FileNotFoundError(f"Arquivo necessário não encontrado: {path}")
     if topol_top == source_topology.resolve():
@@ -73,8 +85,12 @@ def assemble_small_molecule_complex(
     _update_topology(
         topol_top=topol_top,
         ligand_resname=config.input.ligand_resname,
-        ligand_prm="../ligand/" + ligand_prm.name,
-        ligand_itp="../ligand/" + ligand_itp.name,
+        ligand_prm=(
+            _topology_include_path(ligand_prm, topol_top.parent)
+            if ligand_prm is not None
+            else None
+        ),
+        ligand_itp=_topology_include_path(ligand_itp, topol_top.parent),
         transient_molecules={
             config.input.ligand_resname,
             config.solvent.positive_ion,
@@ -107,6 +123,17 @@ class _GroFile(BaseModel):
     title: str
     atom_lines: list[str]
     box_line: str
+
+
+def _project_input(value: str, project_root: Path) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = project_root / path
+    return path.resolve()
+
+
+def _topology_include_path(source: Path, topology_dir: Path) -> str:
+    return Path(os.path.relpath(source, start=topology_dir)).as_posix()
 
 
 def _read_gro(path: Path) -> _GroFile:
@@ -171,12 +198,13 @@ def _next_residue_number(atom_lines: list[str]) -> int:
 def _update_topology(
     topol_top: Path,
     ligand_resname: str,
-    ligand_prm: str,
+    ligand_prm: str | None,
     ligand_itp: str,
     transient_molecules: set[str],
 ) -> None:
     lines = topol_top.read_text(encoding="utf-8").splitlines()
-    lines = _insert_include_after_forcefield(lines, ligand_prm)
+    if ligand_prm is not None:
+        lines = _insert_include_after_forcefield(lines, ligand_prm)
     lines = _insert_include_before_system(lines, ligand_itp)
     lines = _ensure_molecule(lines, ligand_resname, transient_molecules)
     topol_top.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
